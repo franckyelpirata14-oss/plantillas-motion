@@ -1082,7 +1082,11 @@ fit();
 requestAnimationFrame(loop);
 
 /* ---------- app instalable (PWA) ---------- */
-if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  // si llega una versión nueva al abrir la app, recarga sola (solo si aún no has cargado diseños ni estás exportando)
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!media.length && !exporting) location.reload(); });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 let installEvt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installBtn').classList.remove('hidden'); });
 $('#installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#installBtn').classList.add('hidden'); };
