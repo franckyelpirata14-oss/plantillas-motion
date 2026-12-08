@@ -415,6 +415,7 @@ const ED = {
   cover(c, src, x, y, w, h, rot) {
     if (!src) return; const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height; if (!sw || !sh) return;
     c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+    c.imageSmoothingEnabled = true; c.imageSmoothingQuality = full ? 'high' : 'medium';   // máxima nitidez al exportar
     if (rot) { c.translate(x + w / 2, y + h / 2); c.rotate(rot); const k = Math.max(h / sw, w / sh); c.drawImage(src, -sw * k / 2, -sh * k / 2, sw * k, sh * k); }
     else { const k = Math.max(w / sw, h / sh); c.drawImage(src, x + (w - sw * k) / 2, y + (h - sh * k) / 2, sw * k, sh * k); }
     c.restore();
@@ -658,7 +659,7 @@ void main(){
   if(uMode>0.5){ float a=1.0-smoothstep(-uBlur*0.5,uBlur,d); o=vec4(0.0,0.0,0.0,a*a*uA); return; }
   float w=fwidth(d); float m=1.0-smoothstep(-w,w,d);
   vec2 uv=vec2(vUV.x,1.0-vUV.y); if(!gl_FrontFacing) uv.x=1.0-uv.x;
-  vec3 c=texture(uTex,uv).rgb;
+  vec3 c=texture(uTex,uv,-0.5).rgb; // -0.5: un punto más nítido al reducir
   if(!gl_FrontFacing) c*=0.6;
   float e=1.0-smoothstep(0.0,w*1.5+uSize.y*0.006,-d); c=mix(c,vec3(1.0),e*uEdge*0.7);
   float a=m*uA; o=vec4(c*a,a);
@@ -686,13 +687,17 @@ function uploadTex(src, tex) {
 
 /* ---------- medios ---------- */
 let media = [], placeholders = [];
-const TEX_SIDE = 1600;
+// lado máximo de cada textura: la resolución real de tu archivo, sin pasar de este tope
+// (2560 px cubre las tarjetas más grandes en 4K; los vídeos se limitan más porque se actualizan en cada fotograma)
+const TEX_MAX = Math.min(2560, gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 2560), VID_MAX = 1920;
 function cardRatio() { return P.ratio === 'Auto' ? (media[0] ? media[0].nat : .8) : RATIOS[P.ratio]; }
 function cropTo(src, r, cv) {
-  const w = r >= 1 ? TEX_SIDE : Math.round(TEX_SIDE * r), h = r >= 1 ? Math.round(TEX_SIDE / r) : TEX_SIDE;
+  const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
+  const cropW = sw && sh ? Math.min(sw, sh * r) : 1600 * Math.min(1, r);   // mayor recorte posible con la proporción de la tarjeta
+  const side = Math.min(Math.max(cropW, cropW / r), src.videoWidth ? VID_MAX : TEX_MAX);
+  const w = Math.max(1, Math.round(r >= 1 ? side : side * r)), h = Math.max(1, Math.round(r >= 1 ? side / r : side));
   cv = cv || document.createElement('canvas'); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
-  const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
   const k = Math.max(w / sw, h / sh), dw = sw * k, dh = sh * k;
   c.imageSmoothingQuality = 'high'; c.drawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
   return cv;
@@ -1055,7 +1060,7 @@ async function exportVideo() {
   await new Promise(r => setTimeout(r, 120));
   compose(0);
   const stream = out.captureStream(S.fps);
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: S.q > 1 ? 60e6 : 24e6 });
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: S.q > 1 ? 80e6 : 40e6 });
   const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   const stopped = new Promise(r => rec.onstop = r);
   rec.start(250);
