@@ -174,6 +174,7 @@ const stepped = (T, n, hold) => { const u = T * n, k = Math.floor(u), f = u - k;
 const edgeFade = (x, L, w) => sstep(L / 2, L / 2 - w, Math.abs(x));
 const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const gcd = (a, b) => b ? gcd(b, a % b) : a;
+const modInv = (a, m) => { for (let x = 1; x < m; x++) if ((a * x) % m === 1) return x; return 1; };
 const backOut = t => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
 // rejilla centrada (la última fila también centrada)
 function grid(n, W, H, g) {
@@ -404,6 +405,43 @@ const TEMPLATES = [
       for (let i = 0; i < n; i++) { const a = i / n * TAU - T * TAU; cards.push({ i, x: R * Math.sin(a), y: R * Math.cos(a) - R * .82, rz: -a }); }
       return { cards, z: 0 };
     } },
+  // tira curvada hacia dentro (pared interior de un cilindro): los laterales se acercan y se giran hacia ti
+  { id: 'curve', name: 'Curva', d: { count: 12, size: .44, gap: .05, fov: 40, ratio: '4:5' },
+    layout({ n, W, g, T }) {
+      const R = W * 1.9, step = (W + g) / R, lim = Math.min(80 * DEG, n * step / 2), cards = [];
+      for (let i = 0; i < n; i++) {
+        const a = wrapC(i - T * n, n) * step, aa = Math.abs(a);
+        cards.push({ i, x: R * Math.sin(a), z: R * (1 - Math.cos(a)), ry: -a, a: sstep(lim, lim - step * .9, aa) });
+      }
+      return { cards, z: -R * .32 };
+    } },
+  // muro en cuadrícula sobre una superficie abombada (efecto lupa / ojo de pez) que se desplaza en diagonal
+  { id: 'lens', name: 'Ojo de pez', d: { count: 42, size: .3, gap: .05, fov: 36, zoom: 1.25, ratio: '1:1' },
+    layout({ n, W, H, g, T }) {
+      const cols = Math.max(3, Math.ceil(Math.sqrt(n * 1.4))), rows = Math.max(3, Math.ceil(n / cols));
+      const sx = W + g, sy = H + g, Lx = cols * sx, Ly = rows * sy, Rs = Math.max(Lx, Ly) / 2.6, cards = [];
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = mod(c * sx + T * Lx, Lx) - Lx / 2, y = mod(r * sy + T * Ly, Ly) - Ly / 2;
+        const ax = x / Rs, ay = y / Rs, far = Math.max(Math.abs(ax), Math.abs(ay));
+        if (far > 1.45) continue;
+        cards.push({ i: r * cols + c + r, x: Rs * Math.sin(ax) * Math.cos(ay), y: Rs * Math.sin(ay), z: Rs * (Math.cos(ax) * Math.cos(ay) - 1), ry: ax, rx: -ay,
+          a: sstep(1.45, 1.15, far) * edgeFade(x, Lx, sx * .6) * edgeFade(y, Ly, sy * .6) });
+      }
+      return { cards, z: 0 };
+    } },
+  // cubo: cada diseño en una cara; gira alternando eje horizontal y vertical, alejándose un poco en el giro
+  { id: 'cube', name: 'Cubo', hero: true, d: { size: .82, gap: 0, fov: 30, ratio: '16:9' },
+    layout({ n, W, H, T }) {
+      const m = Math.max(n, 2), s = stepped(T, m, .5), k = Math.floor(s), f = s - k, vert = k % 2 === 1;
+      const half = (vert ? H : W) / 2, push = -Math.sin(f * Math.PI) * W * .45, cards = [];
+      [[k, -f * 90], [k + 1, 90 - f * 90]].forEach(([idx, d]) => {
+        const ph = d * DEG; if (Math.abs(d) >= 89.9) return;
+        const c = { i: mod(idx, Math.max(n, 1)), z: half * Math.cos(ph) - half + push, back: Math.abs(Math.sin(ph)) * .5 };
+        if (vert) { c.y = -half * Math.sin(ph); c.rx = ph; } else { c.x = half * Math.sin(ph); c.ry = ph; }
+        cards.push(c);
+      });
+      return { cards, z: 0 };
+    } },
 ];
 /* ---------- plantillas editoriales (2D, cortes secos) ----------
    draw2d(c, w, h, T, P) pinta directamente en el canvas 2D. Cada "corte" cambia imágenes de golpe. */
@@ -579,6 +617,73 @@ const ED_TEMPLATES = [
       c.fillText(`(${String(act + 1).padStart(2, '0')}/${String(items).padStart(2, '0')})`, m, h - m * .6); c.globalAlpha = 1;
     } },
 ];
+/* ---------- transiciones (2D con movimiento suave) ---------- */
+const BENTO = { // celdas en unidades de rejilla [col, fila, ancho, alto]
+  wide: { cols: 4, rows: 3, cells: [[0, 0, 2, 2], [2, 0, 1, 1], [3, 0, 1, 1], [2, 1, 2, 1], [0, 2, 1, 1], [1, 2, 1, 1], [2, 2, 1, 1], [3, 2, 1, 1]] },
+  square: { cols: 3, rows: 3, cells: [[0, 0, 2, 2], [2, 0, 1, 1], [2, 1, 1, 1], [0, 2, 1, 1], [1, 2, 1, 1], [2, 2, 1, 1]] },
+  tall: { cols: 3, rows: 4, cells: [[0, 0, 2, 2], [2, 0, 1, 1], [2, 1, 1, 1], [0, 2, 1, 2], [1, 2, 2, 1], [1, 3, 1, 1], [2, 3, 1, 1]] },
+};
+// zona de imagen centrada con la proporción de tarjeta, limitada por "Tamaño"
+const edArea = (w, h, Pp) => { const r = ED.ratio(Pp); let iw = w * Pp.size, ih = iw / r; if (ih > h * Pp.size) { ih = h * Pp.size; iw = ih * r; } return [(w - iw) / 2, (h - ih) / 2, iw, ih]; };
+TEMPLATES.push(...[
+  // bento: una celda grande y varias pequeñas; en cada paso una celda cambia de diseño deslizándose
+  { id: 'bento', name: 'Bento', d: { count: 16, size: .9, gap: .12, ratio: '4:5' },
+    draw2d(c, w, h, T, Pp) {
+      const pool = ED.pool(), n = pool.length, asp = w / h, L = asp > 1.2 ? BENTO.wide : asp < .85 ? BENTO.tall : BENTO.square, m = L.cells.length;
+      const rounds = Math.max(1, Math.round(Pp.count / m)), steps = m * rounds, u = T * steps, k = Math.floor(u), f = u - k;
+      const p = [3, 5, 7, 11, 13].find(q => gcd(q, m) === 1) || 1, order = j => (j * p) % m;
+      const gp = Pp.gap * Math.min(w, h) * .12, tw = w * Pp.size, th = h * Pp.size, cw = (tw - gp * (L.cols - 1)) / L.cols, chh = (th - gp * (L.rows - 1)) / L.rows;
+      const x0 = (w - tw) / 2, y0 = (h - th) / 2, e = ease(clamp(f / .55, 0, 1)), act = order(k % m);
+      const img = (j, times) => pool[mod(j + times * m, m * rounds) % n].src;
+      L.cells.forEach(([cx, cy, sw, sh], j) => {
+        const x = x0 + cx * (cw + gp), y = y0 + cy * (chh + gp), ww = sw * cw + (sw - 1) * gp, hh = sh * chh + (sh - 1) * gp, R = ED.rad(ww, hh);
+        const done = Math.floor(k / m) + ((k % m) > (j * modInv(p, m)) % m ? 1 : 0);   // cambios ya hechos en esta celda
+        ED.dropShadow(c, x, y, ww, hh, R);
+        if (j !== act) { ED.cover(c, img(j, done), x, y, ww, hh, 0, R); return; }
+        c.save(); ED.rr(c, x, y, ww, hh, R); c.clip();
+        ED.cover(c, img(j, done), x, y - e * hh * .35, ww, hh, 0, 0);
+        c.fillStyle = `rgba(0,0,0,${.25 * e})`; c.fillRect(x, y, ww, hh);
+        ED.cover(c, img(j, done + 1), x, y + (1 - e) * hh, ww, hh, 0, 0);
+        c.restore();
+      });
+    } },
+  // rendija: el siguiente diseño aparece por franjas que se abren (alterna verticales y horizontales)
+  { id: 'slit', name: 'Rendija', d: { count: 8, size: .78, gap: .5, ratio: '4:5' },
+    draw2d(c, w, h, T, Pp) {
+      const pool = ED.pool(), n = pool.length, steps = Math.max(2, Math.round(Pp.count)), u = T * steps, k = Math.floor(u), f = u - k;
+      const [x, y, iw, ih] = edArea(w, h, Pp), R = ED.rad(iw, ih), slits = 3 + Math.round(Pp.gap * 10), vert = k % 2 === 0;
+      const now = pool[mod(k, n)].src, nxt = pool[k + 1 >= steps ? 0 : mod(k + 1, n)].src, ph = clamp((f - .45) / .55, 0, 1);   // el último paso vuelve al primero: loop perfecto
+      ED.dropShadow(c, x, y, iw, ih, R);
+      c.save(); ED.rr(c, x, y, iw, ih, R); c.clip();
+      ED.cover(c, now, x, y, iw, ih, 0, 0);
+      if (ph > 0) {
+        c.beginPath();
+        for (let s = 0; s < slits; s++) {
+          const e = ease(clamp(ph * 1.7 - s / slits * .7, 0, 1)), span = (vert ? iw : ih) / slits, o = s * span + span * (1 - e) / 2;
+          if (e > 0) vert ? c.rect(x + o, y, span * e + .5, ih) : c.rect(x, y + o, iw, span * e + .5);
+        }
+        c.clip(); const z = 1 + (1 - ease(ph)) * .08;
+        ED.cover(c, nxt, x - iw * (z - 1) / 2, y - ih * (z - 1) / 2, iw * z, ih * z, 0, 0);
+      }
+      c.restore();
+    } },
+  // acordeón: franjas verticales; la activa se despliega y enseña su diseño, las demás se estrechan
+  { id: 'accordion', name: 'Acordeón', d: { count: 6, size: .86, gap: .1, ratio: '4:5' },
+    draw2d(c, w, h, T, Pp) {
+      const pool = ED.pool(), n = pool.length, K = clamp(Math.round(Pp.count), 3, 12), s = stepped(T, K, .5);
+      const tw = w * Pp.size, ih = h * Pp.size, x0 = (w - tw) / 2, y = (h - ih) / 2, gp = Pp.gap * Math.min(w, h) * .06;
+      const big = 2 + K * 1.1, wts = [...Array(K).keys()].map(j => 1 + (big - 1) * ease(Math.max(0, 1 - Math.abs(wrapC(j - s, K))))), sum = wts.reduce((a, b) => a + b, 0);
+      const free = tw - gp * (K - 1), full = free * big / (big + K - 1);   // ancho de la franja desplegada
+      let x = x0;
+      wts.forEach((wt, j) => {
+        const sw = free * wt / sum, R = ED.rad(sw, ih);
+        ED.dropShadow(c, x, y, sw, ih, R);
+        c.save(); ED.rr(c, x, y, sw, ih, R); c.clip();
+        ED.cover(c, pool[j % n].src, x + sw / 2 - full / 2, y, full, ih, 0, 0);   // tamaño fijo: la imagen no "respira" al abrirse
+        c.restore(); x += sw + gp;
+      });
+    } },
+].map(t => (t.ed = true, t)));
 ED_TEMPLATES.forEach(t => { t.ed = true; TEMPLATES.push(t); });
 /* ---------- plantillas de imagen (estáticas) ---------- */
 let grainCv = null;
@@ -635,9 +740,10 @@ IMG_TEMPLATES.forEach(t => { t.ed = true; t.still = true; TEMPLATES.push(t); });
 const CATS = [
   ['Muros y mockups', ['pinboard'], 'image'],
   ['Editorial', ['diptych', 'binder', 'notepad', 'bloc', 'contact', 'magazine', 'flash', 'marquee', 'index']],
-  ['Destacar', ['hero', 'coverflow', 'coverflowv', 'stack', 'prism', 'spot']],
-  ['Carrusel y flujo', ['film', 'columns', 'tilt', 'iso', 'stairs', 'roller']],
-  ['3D y perspectiva', ['ring', 'totem', 'orbit', 'spiral', 'sphere', 'vortex', 'tunnel', 'fly']],
+  ['Transiciones', ['bento', 'slit', 'accordion']],
+  ['Destacar', ['hero', 'coverflow', 'coverflowv', 'stack', 'prism', 'cube', 'spot']],
+  ['Carrusel y flujo', ['film', 'curve', 'columns', 'tilt', 'iso', 'stairs', 'roller']],
+  ['3D y perspectiva', ['ring', 'totem', 'orbit', 'spiral', 'sphere', 'lens', 'vortex', 'tunnel', 'fly']],
   ['Rejilla y ritmo', ['reveal', 'flip', 'drop', 'fan', 'wheel']],
 ];
 const BASE_P = { count: 12, size: .4, gap: .1, tilt: 0, yaw: 0, roll: 0, fov: 30, zoom: 1, fade: 0, ratio: '4:5' };
