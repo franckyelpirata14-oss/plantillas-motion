@@ -133,6 +133,7 @@ input[type=text]:focus{border-color:#bbb}
     <div class="sec">
       <div class="ttl">Formato</div>
       <div class="chips" id="frameChips"></div>
+      <div class="sub" id="frameSize" style="margin-top:8px"></div>
     </div>
     <div class="sec">
       <div class="ttl">Tus diseños</div>
@@ -828,6 +829,7 @@ function fit() {
   const [fw, fh] = FRAMES[S.frame], r = stage.getBoundingClientRect(), pad = 48;
   const k = Math.min((r.width - pad * 2) / fw, (r.height - pad * 2) / fh), cw = Math.max(50, fw * k), ch = Math.max(50, fh * k);
   out.style.width = cw + 'px'; out.style.height = ch + 'px';
+  $('#frameSize').textContent = `Exporta a ${fw * S.q} × ${fh * S.q} px`;
   if (!full) { const dpr = Math.max(1, devicePixelRatio || 1), s = Math.min(S.q, cw * dpr / fw); out.width = Math.round(fw * s); out.height = Math.round(fh * s); }
 }
 function setFull(on) { full = on; if (on) { const [fw, fh] = FRAMES[S.frame]; out.width = fw * S.q; out.height = fh * S.q; } else fit(); }
@@ -907,6 +909,7 @@ function setMode(m) {
 
 // formato
 chips($('#frameChips'), { options: Object.keys(FRAMES), get: () => S.frame, set: v => { S.frame = v; fit(); } });
+$('#frameChips').querySelectorAll('.chip').forEach(b => { const [w, h] = FRAMES[b.textContent]; b.title = `${w} × ${h} px`; });
 
 // composición
 const L_ = $('#secLayout');
