@@ -1110,7 +1110,21 @@ const E_ = $('#secExport');
 chips(E_, { label: 'Duración del loop', options: [[6, '6s'], [8, '8s'], [10, '10s'], [12, '12s'], [16, '16s'], [20, '20s'], [30, '30s']], get: () => S.dur, set: v => S.dur = v }).classList.add('onlyVideo');
 chips(E_, { label: 'Calidad', options: [[1, 'Full HD'], [2, '4K']], get: () => S.q, set: v => { S.q = v; fit(); } });
 chips(E_, { label: 'FPS', options: [[30, '30'], [60, '60']], get: () => S.fps, set: v => S.fps = v }).classList.add('onlyVideo');
-{ const b = document.createElement('button'); b.className = 'btn dark full onlyVideo'; b.textContent = 'Exportar vídeo'; b.onclick = exportVideo; E_.append(b);
+// exportación rápida: aplica los ajustes ideales de cada red y graba
+const EXPORT_PRESETS = {
+  x: { label: 'Para X (Twitter)', frame: '16:9', q: 1, fps: 60, tip: '1920×1080 · 60 fps' },   // X: máx. 1920×1200 y 60 fps; 16:9 se ve entero en el feed
+  reels: { label: 'Para Reels', frame: '9:16', q: 1, fps: 30, tip: '1080×1920 · 30 fps' },    // Instagram trabaja a 1080 de ancho y 30 fps
+};
+{ const w = document.createElement('div'); w.className = 'ctl onlyVideo'; w.innerHTML = '<div class="sub" style="margin-top:4px">Exportación rápida</div>';
+  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px'; w.append(row);
+  Object.entries(EXPORT_PRESETS).forEach(([id, p]) => {
+    const b = document.createElement('button'); b.className = 'btn'; b.style.cssText = 'flex:1;padding:8px 6px;line-height:1.25';
+    b.innerHTML = `${p.label}<br><span style="font-size:10.5px;color:var(--muted);font-weight:400">${p.tip}</span>`;
+    b.onclick = () => { S.frame = p.frame; S.q = p.q; S.fps = p.fps; fit(); syncs.forEach(s => s()); save(); exportVideo(id); };
+    row.append(b);
+  });
+  E_.append(w); }
+{ const b = document.createElement('button'); b.className = 'btn dark full onlyVideo'; b.textContent = 'Exportar vídeo'; b.onclick = () => exportVideo(); E_.append(b);
   const p = document.createElement('button'); p.className = 'btn dark full'; p.dataset.mode = 'image'; p.textContent = 'Exportar PNG'; p.onclick = () => $('#pngBtn').click(); E_.append(p);
   const n = document.createElement('div'); n.className = 'note onlyVideo'; n.id = 'fmtNote'; E_.append(n); }
 
@@ -1171,9 +1185,10 @@ const MIMES = ['video/mp4;codecs=avc1.640034', 'video/mp4;codecs=avc1.640028', '
 const pickMime = () => MIMES.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
 $('#fmtNote').textContent = (() => { const m = pickMime(); return !m ? 'Tu navegador no permite grabar vídeo. Usa Chrome o Edge.' : m.includes('mp4') ? 'Se exporta en MP4 (H.264), loop perfecto.' : 'Se exporta en WebM. Para MP4 usa Chrome/Edge actualizado.'; })();
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
-const fname = ext => `motion-${cur.id}-${S.frame.replace(':', 'x')}-${S.dur}s.${ext}`;
-async function exportVideo() {
+const fname = (ext, tag) => `motion-${cur.id}-${tag ? tag + '-' : ''}${S.frame.replace(':', 'x')}-${S.dur}s.${ext}`;
+async function exportVideo(tag) {
   if (exporting) return; const mime = pickMime(); if (!mime) return alert('Tu navegador no permite grabar vídeo. Usa Chrome o Edge.');
+  if (tag && !mime.includes('mp4') && !confirm('Tu navegador solo puede grabar en WebM, y X e Instagram piden MP4. Actualiza Chrome o Edge para exportar en MP4.\n\n¿Exportar igualmente en WebM?')) return;
   exporting = true; cancelExport = false; setFull(true);
   $('#ovl').classList.add('on'); $('#ovlTitle').textContent = 'Grabando vídeo…'; $('#ovlBar').style.width = '0';
   media.forEach(m => { if (m.kind === 'video') { m.el.currentTime = 0; m.el.play().catch(() => {}); } });
@@ -1190,11 +1205,11 @@ async function exportVideo() {
     compose(e / durMs); $('#ovlBar').style.width = (e / durMs * 100) + '%'; requestAnimationFrame(step); }; requestAnimationFrame(step); });
   compose(0); await new Promise(r => setTimeout(r, 1000 / S.fps));
   rec.stop(); await stopped; stream.getTracks().forEach(tr => tr.stop());
-  if (!cancelExport) download(new Blob(chunks, { type: mime.split(';')[0] }), fname(mime.includes('mp4') ? 'mp4' : 'webm'));
+  if (!cancelExport) download(new Blob(chunks, { type: mime.split(';')[0] }), fname(mime.includes('mp4') ? 'mp4' : 'webm', tag));
   $('#ovl').classList.remove('on'); exporting = false; setFull(false); t = 0;
 }
 $('#ovlCancel').onclick = () => cancelExport = true;
-$('#expBtn').onclick = exportVideo;
+$('#expBtn').onclick = () => exportVideo();
 $('#pngBtn').onclick = () => { setFull(true); compose(mod(t, S.dur) / S.dur); out.toBlob(b => { download(b, fname('png')); setFull(false); }, 'image/png'); };
 
 /* ---------- arranque ---------- */
