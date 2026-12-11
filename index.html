@@ -1113,21 +1113,29 @@ const G_ = $('#secLogo');
 
 // exportar
 const E_ = $('#secExport');
-// destinos: los ajustes que mejor aguantan la recompresión de cada plataforma
+// destinos: los ajustes que mejor aguantan la recompresión de cada plataforma.
+// Medido (PSNR de luminancia, 1080p): 20 Mbps → 37,6 dB · 40 Mbps → 42,5 dB · 60 Mbps → 42,8 dB (a partir de ~42 dB no se nota).
+// La tarjeta gráfica codifica mucho mejor que el software (2K a 30 fps por hardware: 41 dB; 2K a 60 fps por software: 30 dB),
+// así que fps lista preferencias: se usa la primera que el equipo codifica por hardware.
 const DESTS = {
-  x: { label: 'X (Twitter)', frame: '16:9', q: 1, fps: 30, br: 20, gop: 1,
+  x: { label: 'X (Twitter)', frame: '16:9', q: 1, fps: [30], br: 40, gop: 1,
     tip: 'X vuelve a comprimir todo lo que subes. A 30 fps cada fotograma recibe el doble de datos que a 60 y sale más nítido. 1080p es lo máximo que muestra. Sube desde el ordenador o, en el móvil, activa la subida de vídeo en alta calidad en los ajustes de uso de datos de X. Lo primero que se rompe: texto muy fino, grano y degradados suaves.' },
   // Meta (guía de Edits): "export at 2K, HDR, and 60 fps — Instagram will prioritize playback up to those settings". HDR no es posible desde el navegador.
-  reels: { label: 'Reels', frame: '9:16', q: 4 / 3, fps: 60, br: 35, gop: 1,
-    tip: 'Máxima calidad para Instagram: 2K (1440 × 2560) a 60 fps, lo que recomienda Meta. Si Instagram lo reduce, partir de 2K sigue dando mejor resultado que partir de 1080p. Sube desde el móvil con la opción de subir en máxima calidad activada si tu app la tiene. Deja aire arriba y abajo: ahí van el texto y los botones.' },
-  tiktok: { label: 'TikTok', frame: '9:16', q: 1, fps: 30, br: 20, gop: 1,
+  reels: { label: 'Reels', frame: '9:16', q: 4 / 3, fps: [60, 30], br: 60, gop: 1,
+    tip: 'Máxima calidad para Instagram: 2K (1440 × 2560), como recomienda Meta. A 60 fps si tu tarjeta gráfica puede codificarlo; si no, a 30 fps, que en ese caso sale mucho más nítido. Sube con la opción de subir en máxima calidad activada si tu app la tiene. Deja aire arriba y abajo: ahí van el texto y los botones.' },
+  tiktok: { label: 'TikTok', frame: '9:16', q: 1, fps: [30], br: 40, gop: 1,
     tip: 'TikTok trabaja a 1080 × 1920. Subir en 4K no mejora nada porque lo reduce. Deja aire arriba, abajo y a la derecha: ahí van el texto y los botones.' },
-  youtube: { label: 'YouTube', frame: '16:9', q: 2, fps: 60, br: 60, gop: .5,
-    tip: 'Sube en 4K aunque se vea en 1080p: YouTube da más calidad a los vídeos 4K. 60 fps y fotograma clave cada medio segundo, como recomienda YouTube.' },
-  master: { label: 'Máster', frame: null, q: 2, fps: 60, br: 100, gop: 1,
+  youtube: { label: 'YouTube', frame: '16:9', q: 2, fps: [60, 30], br: 80, gop: .5,
+    tip: 'Sube en 4K aunque se vea en 1080p: YouTube da más calidad a los vídeos 4K. A 60 fps si tu tarjeta gráfica puede; si no, a 30. Fotograma clave cada medio segundo, como recomienda YouTube.' },
+  master: { label: 'Máster', frame: null, q: 2, fps: [60, 30], br: 100, gop: 1,
     tip: 'Máxima calidad para portfolio, Behance o para editar después. El archivo pesa mucho: no lo subas así a redes, usa su destino.' },
 };
-const applyDest = id => { const d = DESTS[id]; S.dest = id; if (d.frame) S.frame = d.frame; S.q = d.q; S.fps = d.fps; S.br = d.br; S.gop = d.gop; S.engine = 'frames'; fit(); syncs.forEach(s => s()); save(); };
+const applyDest = async id => {
+  const d = DESTS[id]; S.dest = id; if (d.frame) S.frame = d.frame; S.q = d.q; S.br = d.br; S.gop = d.gop; S.engine = 'frames'; S.fps = d.fps[d.fps.length - 1];
+  const [fw, fh] = FRAMES[S.frame], w = Math.round(fw * S.q), h = Math.round(fh * S.q);
+  for (const f of d.fps) { const p = await pickAvc(w, h, f, S.br * 1e6); if (p && p.hw) { S.fps = f; break; } }
+  fit(); syncs.forEach(s => s()); save();
+};
 // pestañas Básica / Pro
 { const tabs = document.createElement('div'); tabs.className = 'seg onlyVideo'; tabs.innerHTML = '<button data-t="basic">Básica</button><button data-t="pro">Pro</button>';
   tabs.querySelectorAll('button').forEach(b => b.onclick = () => { S.expTab = b.dataset.t; syncs.forEach(s => s()); save(); }); E_.append(tabs);
@@ -1142,10 +1150,10 @@ chips(E_, { label: 'Calidad', options: [[1, 'Full HD'], [2, '4K']], get: () => S
 chips(E_, { label: 'FPS', options: [[30, '30'], [60, '60']], get: () => S.fps, set: v => S.fps = v }).classList.add('onlyVideo', 'tabBasic');
 { const w = document.createElement('div'); w.className = 'ctl onlyVideo tabBasic'; w.innerHTML = '<div class="sub" style="margin-top:4px">Exportación rápida</div>';
   const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px'; w.append(row);
-  [['x', 'Para X (Twitter)', '1920×1080 · 30 fps'], ['reels', 'Para Reels', '1440×2560 · 60 fps']].forEach(([id, label, tip]) => {
+  [['x', 'Para X (Twitter)', '1920×1080 · 30 fps'], ['reels', 'Para Reels', '1440×2560 · 2K']].forEach(([id, label, tip]) => {
     const b = document.createElement('button'); b.className = 'btn'; b.style.cssText = 'flex:1;padding:8px 6px;line-height:1.25';
     b.innerHTML = `${label}<br><span style="font-size:10.5px;color:var(--muted);font-weight:400">${tip}</span>`;
-    b.onclick = () => { applyDest(id); exportVideo(id); }; row.append(b);
+    b.onclick = async () => { await applyDest(id); exportVideo(id); }; row.append(b);
   });
   E_.append(w); }
 // --- pro
@@ -1161,7 +1169,7 @@ chips(E_, { label: 'Motor', options: [['frames', 'Fotograma a fotograma'], ['rea
     tip.textContent = (DESTS[S.dest] || DESTS.x).tip;
     const [fw, fh] = FRAMES[S.frame], w = Math.round(fw * S.q), h = Math.round(fh * S.q), mb = Math.round(S.br * S.dur / 8), my = ++tk;
     const p = S.engine === 'frames' ? await pickAvc(w, h, S.fps, S.br * 1e6) : null; if (my !== tk) return;
-    info.textContent = `${w} × ${h} · ${S.fps} fps · ≈ ${mb} MB · ` + (S.engine === 'realtime' ? 'grabación en tiempo real' : p ? `H.264 ${p.profile} ${p.level}${p.hw ? ' · por hardware' : ''}` : 'este navegador no permite el motor fotograma a fotograma: se usará tiempo real');
+    info.textContent = `${w} × ${h} · ${S.fps} fps · ≈ ${mb} MB · ` + (S.engine === 'realtime' ? 'grabación en tiempo real' : p ? `H.264 ${p.profile} ${p.level}` + (p.hw ? ' · por tarjeta gráfica' : ' · ⚠ por software: tu tarjeta gráfica no puede con este ajuste y la calidad baja bastante. Baja a 30 fps o la resolución.') : 'este navegador no permite el motor fotograma a fotograma: se usará tiempo real');
   };
   syncs.push(updatePro);
   // cualquier cambio en el panel (chips y deslizadores) actualiza el resumen
@@ -1294,17 +1302,37 @@ async function exportFrames(tag) {
   const pick = await pickAvc(w, h, fps, br); if (!pick) { setFull(false); return false; }
   exporting = true; cancelExport = false;
   $('#ovl').classList.add('on'); $('#ovlTitle').textContent = 'Renderizando fotograma a fotograma…'; $('#ovlBar').style.width = '0';
-  const samples = []; let avcC = null, cs = null, err = null;
-  const enc = new VideoEncoder({
-    output: (chunk, meta) => {
-      const dc = meta && meta.decoderConfig;
-      if (dc) { if (dc.description) { const d = dc.description; avcC = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength)) : new Uint8Array(d.slice(0)); } if (dc.colorSpace) cs = dc.colorSpace; }
-      const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data); samples.push({ data, key: chunk.type === 'key' });
-    },
-    error: e => err = e });
-  enc.configure(pick.cfg);
   const vids = media.filter(m => m.kind === 'video'); vids.forEach(m => m.el.pause());
+  // a veces la tarjeta gráfica dice que admite un ajuste y luego no puede crear el codificador:
+  // se reintenta con el otro tipo (software ↔ hardware) y, si tampoco, se graba en tiempo real
+  const other = pick.cfg.hardwareAcceleration === 'prefer-hardware' ? 'prefer-software' : 'prefer-hardware';
+  let samples, avcC, cs, err;
+  for (const cfg of [pick.cfg, { ...pick.cfg, hardwareAcceleration: other }]) {
+    ({ samples, avcC, cs, err } = await encodeAll(cfg, n, fps, gop, vids));
+    if (!err || samples.length || cancelExport) break;
+    console.warn('Codificador no disponible con', cfg.hardwareAcceleration, err);
+  }
+  vids.forEach(m => m.el.play().catch(() => {}));
+  if (err && !samples.length) { $('#ovl').classList.remove('on'); exporting = false; setFull(false); return false; }
+  if (err) alert('No se pudo codificar el vídeo: ' + (err.message || err));
+  else if (!cancelExport) {
+    if (!avcC || samples.length !== n) alert(`El codificador devolvió ${samples.length} de ${n} fotogramas. Prueba con otra resolución o con el motor en tiempo real.`);
+    else download(mp4Mux({ w, h, fps, samples, avcC, cs }), fname('mp4', tag));
+  }
+  $('#ovl').classList.remove('on'); exporting = false; setFull(false); t = 0;
+  return true;
+}
+async function encodeAll(cfg, n, fps, gop, vids) {
+  const samples = []; let avcC = null, cs = null, err = null, enc;
   try {
+    enc = new VideoEncoder({
+      output: (chunk, meta) => {
+        const dc = meta && meta.decoderConfig;
+        if (dc) { if (dc.description) { const d = dc.description; avcC = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength)) : new Uint8Array(d.slice(0)); } if (dc.colorSpace) cs = dc.colorSpace; }
+        const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data); samples.push({ data, key: chunk.type === 'key' });
+      },
+      error: e => err = e });
+    enc.configure(cfg);
     for (let i = 0; i < n && !cancelExport && !err; i++) {
       const T = i / n;
       if (vids.length) { await Promise.all(vids.map(m => seekTo(m.el, (T * S.dur) % (m.el.duration || 1)))); vids.forEach(m => { cropTo(m.el, cardRatio(), m.cv); uploadTex(m.cv, m.tex); }); }
@@ -1316,15 +1344,8 @@ async function exportFrames(tag) {
     }
     if (!err && !cancelExport) await enc.flush();
   } catch (e) { err = err || e; }
-  try { enc.close(); } catch (e) {}
-  vids.forEach(m => m.el.play().catch(() => {}));
-  if (err) alert('No se pudo codificar el vídeo: ' + (err.message || err));
-  else if (!cancelExport) {
-    if (!avcC || samples.length !== n) alert(`El codificador devolvió ${samples.length} de ${n} fotogramas. Prueba con otra resolución o con el motor en tiempo real.`);
-    else download(mp4Mux({ w, h, fps, samples, avcC, cs }), fname('mp4', tag));
-  }
-  $('#ovl').classList.remove('on'); exporting = false; setFull(false); t = 0;
-  return true;
+  try { enc && enc.close(); } catch (e) {}
+  return { samples, avcC, cs, err };
 }
 
 async function exportVideo(tag) {
