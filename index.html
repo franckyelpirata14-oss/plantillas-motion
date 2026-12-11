@@ -1117,8 +1117,11 @@ const E_ = $('#secExport');
 const DESTS = {
   x: { label: 'X (Twitter)', frame: '16:9', q: 1, fps: 30, br: 20, gop: 1,
     tip: 'X vuelve a comprimir todo lo que subes. A 30 fps cada fotograma recibe el doble de datos que a 60 y sale más nítido. 1080p es lo máximo que muestra. Sube desde el ordenador o, en el móvil, activa la subida de vídeo en alta calidad en los ajustes de uso de datos de X. Lo primero que se rompe: texto muy fino, grano y degradados suaves.' },
-  reels: { label: 'Reels / TikTok', frame: '9:16', q: 1, fps: 30, br: 20, gop: 1,
-    tip: 'Instagram y TikTok trabajan a 1080 × 1920 y 30 fps. Subir en 4K no mejora nada: lo reducen. Deja aire arriba y abajo, porque ahí van el texto y los botones de la app.' },
+  // Meta (guía de Edits): "export at 2K, HDR, and 60 fps — Instagram will prioritize playback up to those settings". HDR no es posible desde el navegador.
+  reels: { label: 'Reels', frame: '9:16', q: 4 / 3, fps: 60, br: 35, gop: 1,
+    tip: 'Máxima calidad para Instagram: 2K (1440 × 2560) a 60 fps, lo que recomienda Meta. Si Instagram lo reduce, partir de 2K sigue dando mejor resultado que partir de 1080p. Sube desde el móvil con la opción de subir en máxima calidad activada si tu app la tiene. Deja aire arriba y abajo: ahí van el texto y los botones.' },
+  tiktok: { label: 'TikTok', frame: '9:16', q: 1, fps: 30, br: 20, gop: 1,
+    tip: 'TikTok trabaja a 1080 × 1920. Subir en 4K no mejora nada porque lo reduce. Deja aire arriba, abajo y a la derecha: ahí van el texto y los botones.' },
   youtube: { label: 'YouTube', frame: '16:9', q: 2, fps: 60, br: 60, gop: .5,
     tip: 'Sube en 4K aunque se vea en 1080p: YouTube da más calidad a los vídeos 4K. 60 fps y fotograma clave cada medio segundo, como recomienda YouTube.' },
   master: { label: 'Máster', frame: null, q: 2, fps: 60, br: 100, gop: 1,
@@ -1139,7 +1142,7 @@ chips(E_, { label: 'Calidad', options: [[1, 'Full HD'], [2, '4K']], get: () => S
 chips(E_, { label: 'FPS', options: [[30, '30'], [60, '60']], get: () => S.fps, set: v => S.fps = v }).classList.add('onlyVideo', 'tabBasic');
 { const w = document.createElement('div'); w.className = 'ctl onlyVideo tabBasic'; w.innerHTML = '<div class="sub" style="margin-top:4px">Exportación rápida</div>';
   const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px'; w.append(row);
-  [['x', 'Para X (Twitter)', '1920×1080 · 30 fps'], ['reels', 'Para Reels', '1080×1920 · 30 fps']].forEach(([id, label, tip]) => {
+  [['x', 'Para X (Twitter)', '1920×1080 · 30 fps'], ['reels', 'Para Reels', '1440×2560 · 60 fps']].forEach(([id, label, tip]) => {
     const b = document.createElement('button'); b.className = 'btn'; b.style.cssText = 'flex:1;padding:8px 6px;line-height:1.25';
     b.innerHTML = `${label}<br><span style="font-size:10.5px;color:var(--muted);font-weight:400">${tip}</span>`;
     b.onclick = () => { applyDest(id); exportVideo(id); }; row.append(b);
