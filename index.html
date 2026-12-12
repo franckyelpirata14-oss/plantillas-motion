@@ -150,8 +150,6 @@ input[type=text]:focus{border-color:#bbb}
     <div class="sec" id="secLayout"><div class="ttl">Composición</div></div>
     <div class="sec" id="secCard"><div class="ttl">Tarjetas</div></div>
     <div class="sec" id="secBg"><div class="ttl">Fondo</div></div>
-    <div class="sec" id="secText"><div class="ttl">Texto</div></div>
-    <div class="sec" id="secLogo"><div class="ttl">Logo</div></div>
     <div class="sec" id="secExport"><div class="ttl">Exportar</div></div>
   </aside>
 </div>
@@ -164,7 +162,6 @@ input[type=text]:focus{border-color:#bbb}
 </div></div>
 <div class="dropall" id="dropAll">Suelta tus diseños</div>
 <canvas id="gl" hidden></canvas>
-<input type="file" id="logoFile" accept="image/*" hidden>
 
 <script>
 /* ---------- utilidades ---------- */
@@ -762,6 +759,7 @@ const S = { tpl: 'hero', frame: '16:9', mode: 'motion', lastMotion: 'hero', last
   expTab: 'basic', dest: 'x', br: 20, gop: 1, engine: 'frames' };   // exportación pro: Mbps, segundos entre fotogramas clave, motor
 let P = {};
 try { const s = JSON.parse(localStorage.getItem('motion-studio') || '{}'); Object.assign(S, s.S || {}); P = s.P || {}; } catch (e) {}
+S.title = ''; S.sub = ''; S.pattern = 'Made by hand — not by chance';   // ya no hay sección de texto: las plantillas usan su texto por defecto
 let cur = TEMPLATES.find(t => t.id === S.tpl) || TEMPLATES[0];
 P = { ...tplDefaults(cur), ...(P && Object.keys(P).length ? P : {}) };
 let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('motion-studio', JSON.stringify({ S, P })); } catch (e) {} }, 300); };
@@ -917,9 +915,8 @@ function drawScene(tpl, Pp, T, w, h) {
   }
 }
 
-/* ---------- composición 2D (fondo + 3D + texto + logo) ---------- */
+/* ---------- composición 2D (fondo + 3D) ---------- */
 const out = $('#out'), ctx = out.getContext('2d');
-let logo = null;
 function paintBg(c, w, h, s = S) {
   if (s.bgType === 'image') { c.fillStyle = s.bg1; c.fillRect(0, 0, w, h); ED.cover(c, media[0] ? media[0].el : placeholders[0] && placeholders[0].cv, 0, 0, w, h); return; }
   if (s.bgType === 'solid') c.fillStyle = s.bg1;
@@ -927,30 +924,13 @@ function paintBg(c, w, h, s = S) {
   else { const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) / 2); g.addColorStop(0, s.bg1); g.addColorStop(1, s.bg2); c.fillStyle = g; }
   c.fillRect(0, 0, w, h);
 }
-function paintOverlay(c, w, h) {
-  const u = Math.min(w, h) / 1080, m = Math.min(w, h) * .075;
-  if ((S.title || S.sub) && !cur.ownText) {
-    const ts = S.tsize * u, ss = ts * .42, gap = ts * .35;
-    const blockH = (S.title ? ts : 0) + (S.sub ? ss + (S.title ? gap : 0) : 0);
-    let y = S.tpos === 'top' ? m : S.tpos === 'center' ? (h - blockH) / 2 : h - m - blockH;
-    c.textAlign = 'center'; c.textBaseline = 'top'; c.fillStyle = S.tcolor;
-    if (S.title) { c.font = `600 ${ts}px Inter, system-ui, sans-serif`; try { c.letterSpacing = `${-ts * .03}px`; } catch (e) {} c.fillText(S.title, w / 2, y); y += ts + gap; }
-    if (S.sub) { c.font = `400 ${ss}px Inter, system-ui, sans-serif`; try { c.letterSpacing = '0px'; } catch (e) {} c.globalAlpha = .6; c.fillText(S.sub, w / 2, y); c.globalAlpha = 1; }
-    try { c.letterSpacing = '0px'; } catch (e) {}
-  }
-  if (logo) {
-    const lh = S.logoSize * u, lw = lh * logo.naturalWidth / logo.naturalHeight, p = S.logoPos;
-    const x = p[1] === 'l' ? m : p[1] === 'c' ? (w - lw) / 2 : w - m - lw, y = p[0] === 't' ? m : h - m - lh;
-    c.drawImage(logo, x, y, lw, lh);
-  }
-}
 function compose(T) {
   updateVideos();
   const w = out.width, h = out.height;
   if (cur.still) T = 0;
-  if (cur.draw2d) { paintBg(ctx, w, h); ctx.save(); cur.draw2d(ctx, w, h, T, P); ctx.restore(); paintOverlay(ctx, w, h); return; }
+  if (cur.draw2d) { paintBg(ctx, w, h); ctx.save(); cur.draw2d(ctx, w, h, T, P); ctx.restore(); return; }
   drawScene(cur, P, T, w, h);
-  paintBg(ctx, w, h); ctx.drawImage(gc, 0, 0); paintOverlay(ctx, w, h);
+  paintBg(ctx, w, h); ctx.drawImage(gc, 0, 0);
 }
 
 /* ---------- tamaño / ajuste ---------- */
@@ -1084,32 +1064,6 @@ const PRESETS = [['#ffffff', '#f1f1ef'], ['#f4f4f2', '#e4e4e0'], ['#ece9e3', '#d
   syncs.push(() => { i1.value = S.bg1; i2.value = S.bg2; });
 }
 function isDark(hex) { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * .299 + ((n >> 8) & 255) * .587 + (n & 255) * .114) < 128; }
-
-// texto
-const T_ = $('#secText');
-{
-  const t1 = document.createElement('input'); t1.type = 'text'; t1.placeholder = 'Título';
-  const t2 = document.createElement('input'); t2.type = 'text'; t2.placeholder = 'Subtítulo';
-  t1.oninput = () => { S.title = t1.value; save(); }; t2.oninput = () => { S.sub = t2.value; save(); };
-  const t3 = document.createElement('input'); t3.type = 'text'; t3.placeholder = 'Texto repetido (plantillas editoriales)';
-  t3.oninput = () => { S.pattern = t3.value; save(); }; t3.onchange = scheduleThumbs;
-  T_.append(t1, t2, t3); syncs.push(() => { t1.value = S.title; t2.value = S.sub; t3.value = S.pattern; });
-  chips(T_, { label: 'Posición', options: { top: 'Arriba', center: 'Centro', bottom: 'Abajo' }, get: () => S.tpos, set: v => S.tpos = v });
-  slider(T_, { label: 'Tamaño', min: 20, max: 160, step: 1, get: () => S.tsize, set: v => S.tsize = v, fmt: v => v + 'px' });
-  const cw = document.createElement('div'); cw.className = 'colors'; cw.innerHTML = `<label><input type="color" id="tc">Color del texto</label>`; T_.append(cw);
-  const tc = cw.querySelector('#tc'); tc.oninput = () => { S.tcolor = tc.value; save(); }; syncs.push(() => tc.value = S.tcolor);
-}
-
-// logo
-const G_ = $('#secLogo');
-{
-  const b = document.createElement('button'); b.className = 'btn'; b.style.width = '100%'; b.textContent = 'Subir logo (PNG / SVG)';
-  b.onclick = () => $('#logoFile').click(); G_.append(b);
-  const rm = document.createElement('button'); rm.className = 'link hidden'; rm.textContent = 'Quitar logo'; rm.onclick = () => { logo = null; rm.classList.add('hidden'); }; G_.append(rm);
-  $('#logoFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; const img = new Image(); img.src = URL.createObjectURL(f); await img.decode(); logo = img; rm.classList.remove('hidden'); e.target.value = ''; };
-  chips(G_, { label: 'Posición', options: { tl: '↖', tc: '↑', tr: '↗', bl: '↙', bc: '↓', br: '↘' }, get: () => S.logoPos, set: v => S.logoPos = v });
-  slider(G_, { label: 'Tamaño', min: 16, max: 240, step: 1, get: () => S.logoSize, set: v => S.logoSize = v, fmt: v => v + 'px' });
-}
 
 // exportar
 const E_ = $('#secExport');
