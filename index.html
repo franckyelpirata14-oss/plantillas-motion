@@ -971,6 +971,8 @@ function fit() {
   const k = Math.min((r.width - pad * 2) / fw, (r.height - pad * 2) / fh), cw = Math.max(50, fw * k), ch = Math.max(50, fh * k);
   out.style.width = cw + 'px'; out.style.height = ch + 'px';
   $('#frameSize').textContent = `Exporta a ${Math.round(fw * S.q)} × ${Math.round(fh * S.q)} px`;
+  if (S.mode === 'reel' && reelCrops()) { const f = frameOf(media[0]), w = document.createElement('div'); w.style.cssText = 'color:#c2410c;margin-top:6px';
+    w.textContent = '⚠ Este formato corta tus diseños.' + (f && f !== S.frame ? ` Son ${f}: elige ese para que salgan enteros.` : ' Elige «Diseño entero» en Montaje.'); $('#frameSize').append(w); }
   if (!full) { const dpr = Math.max(1, devicePixelRatio || 1), s = Math.min(S.q, cw * dpr / fw); out.width = Math.round(fw * s); out.height = Math.round(fh * s); }
 }
 function setFull(on) { full = on; if (on) { const [fw, fh] = FRAMES[S.frame]; out.width = Math.round(fw * S.q); out.height = Math.round(fh * S.q); } else fit(); }
@@ -1242,7 +1244,16 @@ function reelOrder(k, n) {
   return a[k % n];
 }
 // lista de tramos: [{ t: segundo del vídeo en que entra, raw: segundo de la canción, end }]
+// formato de la app que coincide con la proporción de un diseño (2160 × 2700 → 4:5)
+const frameOf = m => m && Object.keys(FRAMES).find(k => Math.abs(FRAMES[k][0] / FRAMES[k][1] / m.nat - 1) < .015);
+// al cargar diseños, el Reel toma su mismo formato para que salgan enteros (después se puede cambiar a mano)
+function reelMatch() {
+  const m = media[0]; if (!m || R.matched === m.id) return; R.matched = m.id;
+  const f = frameOf(m); if (f) { S.frame = f; syncs.forEach(s => s()); save(); }
+}
+const reelCrops = () => { const [w, h] = FRAMES[S.frame]; return REEL.fit === 'cover' && media.some(m => Math.abs(w / h / m.nat - 1) > .015); };
 function reelBuild() {
+  reelMatch(); fit();
   let cuts = [];
   if (R.buf) {
     // en orden: tras un corte se ignoran los golpes demasiado seguidos, salvo que llegue uno claramente más fuerte (así los redobles quedan regulares)
@@ -1373,7 +1384,7 @@ slider(RC, { label: 'Ajuste fino', min: -.15, max: .15, step: .005, get: () => R
 { const n = document.createElement('div'); n.className = 'note'; n.id = 'reelInfo'; RC.append(n);
   const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Volver a los cortes automáticos'; b.onclick = () => { R.add = []; R.del = []; R.over = {}; reelBuild(); }; RC.append(b); }
 chips(RO, { label: 'Orden', options: { order: 'En orden', shuffle: 'Aleatorio' }, get: () => REEL.order, set: v => { REEL.order = v; if (v === 'shuffle') REEL.seed++; drawWave(); } });
-chips(RO, { label: 'Encaje', options: { cover: 'Llenar pantalla', contain: 'Diseño entero' }, get: () => REEL.fit, set: v => REEL.fit = v });
+chips(RO, { label: 'Encaje', options: { cover: 'Llenar pantalla', contain: 'Diseño entero' }, get: () => REEL.fit, set: v => { REEL.fit = v; fit(); } });
 chips(RO, { label: 'Efecto en cada golpe', options: { cut: 'Corte seco', zoom: 'Golpe de zoom' }, get: () => REEL.fx, set: v => REEL.fx = v });
 // en verde, lo recomendado para Instagram: 2K (lo aconseja Meta) y 30 fps (con cortes secos no hay movimiento que ganar a 60)
 { const l = document.createElement('div'); l.className = 'legend'; l.innerHTML = '<i></i>Verde = lo mejor para Instagram'; RX.append(l); }
