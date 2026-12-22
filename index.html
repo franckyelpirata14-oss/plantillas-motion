@@ -970,7 +970,7 @@ function fit() {
   const [fw, fh] = FRAMES[S.frame], r = stage.getBoundingClientRect(), pad = 48;
   const k = Math.min((r.width - pad * 2) / fw, (r.height - pad * 2) / fh), cw = Math.max(50, fw * k), ch = Math.max(50, fh * k);
   out.style.width = cw + 'px'; out.style.height = ch + 'px';
-  $('#frameSize').textContent = `Exporta a ${Math.round(fw * S.q)} × ${Math.round(fh * S.q)} px`;
+  $('#frameSize').textContent = S.mode === 'reel' && isGif() ? 'GIF: el mayor tamaño que quepa en 15 MB' : `Exporta a ${Math.round(fw * S.q)} × ${Math.round(fh * S.q)} px`;
   if (S.mode === 'reel' && reelCrops()) { const f = frameOf(media[0]), w = document.createElement('div'); w.style.cssText = 'color:#c2410c;margin-top:6px';
     w.textContent = '⚠ Este formato corta tus diseños.' + (f && f !== S.frame ? ` Son ${f}: elige ese para que salgan enteros.` : ' Elige «Diseño entero» en Montaje.'); $('#frameSize').append(w); }
   if (!full) { const dpr = Math.max(1, devicePixelRatio || 1), s = Math.min(S.q, cw * dpr / fw); out.width = Math.round(fw * s); out.height = Math.round(fh * s); }
@@ -1204,8 +1204,9 @@ addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])];
 
 /* ---------- pestaña Reel: tus diseños cortados al ritmo de la música ----------
    Se analiza la canción, se detecta cada golpe y en cada golpe entra el diseño siguiente. */
-const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', fx: 'cut', fxAmt: 1, fxOn: 'all', ...(S.reel || {}) };
+const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', fx: 'cut', fxAmt: 1, fxOn: 'all', dest: 'ig', xfmt: 'mp4', mute: false, qs: { ig: 4 / 3, x: 2 / 3 }, ...(S.reel || {}) };
 const R = { buf: null, name: '', hits: [], start: 0, len: 6, add: [], del: [], over: {}, segs: [], peaks: null };
+const isGif = () => REEL.dest === 'x' && REEL.xfmt === 'gif';
 const durS = () => S.mode === 'reel' ? R.len : S.dur;
 
 // detector de golpes: compara el espectro de cada instante con el de 20 ms antes y se queda con los saltos bruscos
@@ -1329,12 +1330,14 @@ const FX = {
 const MIX = Object.keys(FX);
 // "Mezcla": un efecto distinto en cada golpe, sin repetir dos seguidos
 const fxOf = k => { if (REEL.fx !== 'mix') return FX[REEL.fx]; const n = MIX.length; return FX[MIX[(Math.floor(k / n) * 3 + k * 3 + REEL.seed) % n]]; };
+// segundos que dura el efecto del tramo k (0 = corte seco); siempre acaba antes del corte siguiente
+function fxSpan(k) {
+  const s = R.segs[k], fx = fxOf(k), len = s.end - s.t; if (!fx || !k || (REEL.fxOn === 'strong' && !s.strong)) return 0;
+  return fx.hold ? Math.min(fx.hold, len * .5) : Math.min(fx.time || .32, len * .8);
+}
 function composeReel(time) {
-  const w = out.width, h = out.height, k = segAt(time), s = R.segs[k], dt = Math.max(0, time - s.t), len = s.end - s.t, fx = fxOf(k); let e = 0;
-  if (fx && k && (REEL.fxOn !== 'strong' || s.strong)) {
-    if (fx.hold) e = dt < Math.min(fx.hold, len * .5) - 1e-4 ? 1 : 0;
-    else e = Math.pow(clamp(1 - (dt + (fx.lead || 0)) / Math.min(fx.time || .32, len * .8), 0, 1), 3);   // siempre acaba antes del corte siguiente
-  }
+  const w = out.width, h = out.height, k = segAt(time), s = R.segs[k], dt = Math.max(0, time - s.t), len = s.end - s.t, fx = fxOf(k), span = fxSpan(k); let e = 0;
+  if (span) e = fx.hold ? (dt < span - 1e-4 ? 1 : 0) : Math.pow(clamp(1 - (dt + (fx.lead || 0)) / span, 0, 1), 3);
   ctx.save();
   if (e < .004) paintDesign(ctx, w, h, k);
   else { const [L, g] = layer('cur', w, h); paintDesign(g, w, h, k);
@@ -1430,12 +1433,28 @@ const fxCtls = [slider(RO, { label: 'Intensidad', min: .2, max: 2, step: .05, ge
   chips(RO, { label: 'Aplicar en', options: { all: 'Todos los golpes', strong: 'Solo los fuertes' }, get: () => REEL.fxOn, set: v => REEL.fxOn = v })];
 const fxSync = () => fxCtls.forEach(el => el.classList.toggle('xhide', REEL.fx === 'cut')); syncs.push(fxSync); fxSync();
 // en verde, lo recomendado para Instagram: 2K (lo aconseja Meta) y 30 fps (con cortes secos no hay movimiento que ganar a 60)
-{ const l = document.createElement('div'); l.className = 'legend'; l.innerHTML = '<i></i>Verde = lo mejor para Instagram'; RX.append(l); }
-const recommend = (wrap, label) => wrap.querySelectorAll('.chip').forEach(b => { if (b.textContent === label) { b.classList.add('rec'); b.title = 'Recomendado para Instagram'; } });
-recommend(chips(RX, { label: 'Resolución', options: [[1, 'Full HD'], [4 / 3, '2K']], get: () => S.q, set: v => { S.q = v; fit(); } }), '2K');
-recommend(chips(RX, { label: 'Fotogramas por segundo', options: [[30, '30'], [60, '60']], get: () => REEL.fps, set: v => REEL.fps = v }), '30');
-{ const b = document.createElement('button'); b.className = 'btn dark full'; b.textContent = 'Exportar Reel'; b.onclick = () => exportReel(); RX.append(b);
-  const n = document.createElement('div'); n.className = 'tipbox'; n.textContent = 'Calidad constante: cada diseño sale nítido desde el primer fotograma del corte. MP4 (H.264) con la música incluida, listo para subir.'; RX.append(n); }
+// dos destinos, cada uno con su resolución. En verde, lo recomendado para cada uno
+const recommend = (wrap, label) => { wrap.querySelectorAll('.chip').forEach(b => { if (b.textContent.startsWith(label)) { b.classList.add('rec'); b.title = 'Recomendado'; } }); return wrap; };
+const setQ = v => { S.q = v; REEL.qs[REEL.dest] = v; fit(); };
+{ const tabs = document.createElement('div'); tabs.className = 'seg'; tabs.innerHTML = '<button data-d="ig">Instagram</button><button data-d="x">X (Twitter)</button>'; RX.append(tabs);
+  tabs.querySelectorAll('button').forEach(b => b.onclick = () => { REEL.dest = b.dataset.d; S.q = REEL.qs[REEL.dest]; fit(); syncs.forEach(s => s()); save(); });
+  const l = document.createElement('div'); l.className = 'legend'; l.style.marginTop = '10px'; l.innerHTML = '<i></i><span></span>'; RX.append(l);
+  // Instagram: 2K (lo aconseja Meta). X: sin Premium reduce los vídeos a 720p, así que se le da ya ese tamaño y solo comprime una vez
+  const fmt = chips(RX, { label: 'Archivo', options: { mp4: 'Vídeo MP4', gif: 'GIF' }, get: () => REEL.xfmt, set: v => { REEL.xfmt = v; sync(); fit(); } }); recommend(fmt, 'Vídeo');
+  const qi = recommend(chips(RX, { label: 'Resolución', options: [[1, 'Full HD'], [4 / 3, '2K']], get: () => S.q, set: setQ }), '2K');
+  const qx = recommend(chips(RX, { label: 'Resolución', options: [[2 / 3, '720p · sin Premium'], [1, 'Full HD · Premium']], get: () => S.q, set: setQ }), '720p');
+  const fp = recommend(chips(RX, { label: 'Fotogramas por segundo', options: [[30, '30'], [60, '60']], get: () => REEL.fps, set: v => REEL.fps = v }), '30');
+  const au = chips(RX, { label: 'Sonido', options: [[false, 'Con música'], [true, 'Sin sonido']], get: () => REEL.mute, set: v => { REEL.mute = v; sync(); } });
+  const b = document.createElement('button'); b.className = 'btn dark full'; b.onclick = () => exportReel(); RX.append(b);
+  const n = document.createElement('div'); n.className = 'tipbox'; RX.append(n);
+  const sync = () => { const x = REEL.dest === 'x', gif = isGif();
+    tabs.querySelectorAll('button').forEach(q => q.classList.toggle('on', q.dataset.d === REEL.dest)); l.lastChild.textContent = 'Verde = lo mejor para ' + (x ? 'X' : 'Instagram');
+    [[fmt, x], [qi, !x], [qx, x && !gif], [fp, !gif], [au, !gif]].forEach(([el, on]) => el.classList.toggle('xhide', !on));
+    b.textContent = gif ? 'Exportar GIF para X' : `Exportar para ${x ? 'X' : 'Instagram'}${REEL.mute ? ' sin sonido' : ''}`;
+    n.textContent = gif ? 'X admite GIF de hasta 15 MB: la app busca el mayor tamaño que quepa. Con «Corte seco» y pocos segundos sale mucho más grande y nítido que con efectos. Un GIF nunca lleva sonido.'
+      : REEL.mute ? 'El vídeo sale sin pista de audio, con los cortes en su sitio. Si añades la misma canción en la red social, haz que empiece en el mismo punto para que cuadre.'
+      : 'Calidad constante: cada diseño sale nítido desde el primer fotograma del corte. MP4 (H.264) con la música incluida, listo para subir.'; };
+  syncs.push(sync); sync(); }
 
 /* ---------- transporte ---------- */
 let playing = true, t = 0, last = performance.now(), exporting = false, cancelExport = false;
@@ -1641,18 +1660,97 @@ async function encodeAudio(buf, start, dur) {
   } catch (e) { audio.prime = 1024; }
   return audio;
 }
+/* ---------- GIF de máxima calidad ----------
+   Paleta propia de 256 colores para cada fotograma, y tiempos variables: un diseño quieto es un solo fotograma. */
+function gifPalette(px) {   // px: RGBA → { pal, idx }
+  const n = px.length >> 2, BINS = 1 << 18, cnt = new Uint32Array(BINS), sr = new Float64Array(BINS), sg = new Float64Array(BINS), sb = new Float64Array(BINS), bin = (r, g, b) => (r >> 2) << 12 | (g >> 2) << 6 | b >> 2;
+  for (let i = 0; i < px.length; i += 4) { const k = bin(px[i], px[i + 1], px[i + 2]); cnt[k]++; sr[k] += px[i]; sg[k] += px[i + 1]; sb[k] += px[i + 2]; }
+  const used = []; for (let k = 0; k < BINS; k++) if (cnt[k]) used.push(k); const M = used.length, C = [new Float32Array(M), new Float32Array(M), new Float32Array(M)], W = new Float32Array(M);
+  used.forEach((k, i) => { W[i] = cnt[k]; C[0][i] = sr[k] / cnt[k]; C[1][i] = sg[k] / cnt[k]; C[2][i] = sb[k] / cnt[k]; });
+  // corte por varianza y después k-medias para afinar
+  const stat = ids => { let w = 0; const m = [0, 0, 0], q = [0, 0, 0]; for (const i of ids) { w += W[i]; for (let c = 0; c < 3; c++) { const v = C[c][i]; m[c] += v * W[i]; q[c] += v * v * W[i]; } } const va = m.map((x, c) => q[c] - x * x / w), ax = va.indexOf(Math.max(...va)); return { ids, m: m.map(x => x / w), ax, err: va[ax] }; };
+  const boxes = [stat([...Array(M).keys()])];
+  while (boxes.length < 256) { let b = 0; for (let i = 1; i < boxes.length; i++) if (boxes[i].err > boxes[b].err) b = i; const x = boxes[b]; if (!(x.err > .5) || x.ids.length < 2) break;
+    const v = C[x.ax], lo = [], hi = []; for (const i of x.ids) (v[i] <= x.m[x.ax] ? lo : hi).push(i); if (!lo.length || !hi.length) { x.err = 0; continue; } boxes[b] = stat(lo); boxes.push(stat(hi)); }
+  const K = boxes.length, pr = new Float32Array(K), pg = new Float32Array(K), pb = new Float32Array(K), asg = new Uint8Array(M); boxes.forEach((b, k) => { [pr[k], pg[k], pb[k]] = b.m; }); let mse = 0;
+  const near = (r, g, b) => { let best = 1e9, k = 0; for (let j = 0; j < K; j++) { const x = r - pr[j], y = g - pg[j], z = b - pb[j], d = x * x + y * y + z * z; if (d < best) { best = d; k = j; } } near.d = best; return k; };
+  for (let it = 0; it < 4; it++) { const w = new Float64Array(K), a = new Float64Array(K), b = new Float64Array(K), c = new Float64Array(K); mse = 0;
+    for (let i = 0; i < M; i++) { const k = asg[i] = near(C[0][i], C[1][i], C[2][i]), q = W[i]; mse += near.d * q; w[k] += q; a[k] += C[0][i] * q; b[k] += C[1][i] * q; c[k] += C[2][i] * q; }
+    if (it < 3) for (let k = 0; k < K; k++) if (w[k]) { pr[k] = a[k] / w[k]; pg[k] = b[k] / w[k]; pb[k] = c[k] / w[k]; } }
+  const pal = new Uint8Array(768); for (let k = 0; k < K; k++) { pal[k * 3] = Math.round(pr[k]); pal[k * 3 + 1] = Math.round(pg[k]); pal[k * 3 + 2] = Math.round(pb[k]); }
+  const lut = new Int16Array(BINS).fill(-1), idx = new Uint8Array(n); used.forEach((k, i) => lut[k] = asg[i]);
+  return { pal, idx, lut, near, bin, mse: mse / n / 3 };
+}
+function gifIndex(px, w, h) {
+  const P0 = gifPalette(px), { pal, idx, lut, near, bin } = P0, n = w * h;
+  // con pocos tonos (tinta + grano) la paleta basta; si hay muchos colores se difunde el error para que no salgan bandas
+  if (P0.mse < 6) { for (let i = 0, j = 0; i < n; i++, j += 4) idx[i] = lut[bin(px[j], px[j + 1], px[j + 2])]; return P0; }
+  let cur = new Float32Array((w + 2) * 3), nxt = new Float32Array((w + 2) * 3); const lim = v => v < 0 ? 0 : v > 255 ? 255 : v, F = .75;
+  for (let y = 0; y < h; y++) { nxt.fill(0);
+    for (let x = 0; x < w; x++) { const i = y * w + x, j = i * 4, q = (x + 1) * 3, r = lim(px[j] + cur[q]), g = lim(px[j + 1] + cur[q + 1]), b = lim(px[j + 2] + cur[q + 2]), key = bin(r, g, b); let k = lut[key]; if (k < 0) k = lut[key] = near(r, g, b); idx[i] = k;
+      for (let c = 0; c < 3; c++) { const e = ((c ? c > 1 ? b : g : r) - pal[k * 3 + c]) * F / 16; cur[q + 3 + c] += e * 7; nxt[q - 3 + c] += e * 3; nxt[q + c] += e * 5; nxt[q + 3 + c] += e; } }
+    [cur, nxt] = [nxt, cur]; }
+  return P0;
+}
+function gifLzw(idx) {
+  const out = new Uint8Array(Math.ceil(idx.length * 1.6) + 1024), HS = 1 << 15, keys = new Int32Array(HS).fill(-1), vals = new Uint16Array(HS); let p = 0, acc = 0, nb = 0, size = 9, next = 258;
+  const emit = c => { acc |= c << nb; nb += size; while (nb >= 8) { out[p++] = acc & 255; acc >>>= 8; nb -= 8; } };
+  emit(256); let cur = idx[0];
+  for (let i = 1; i < idx.length; i++) { const key = cur << 8 | idx[i]; let s = Math.imul(key, 0x9E3779B1) >>> 17; while (keys[s] !== -1 && keys[s] !== key) s = (s + 1) & (HS - 1);
+    if (keys[s] === key) { cur = vals[s]; continue; }
+    emit(cur); if (next === 4096) { emit(256); next = 258; size = 9; keys.fill(-1); } else { if (next >= 1 << size) size++; keys[s] = key; vals[s] = next++; } cur = idx[i]; }
+  emit(cur); emit(257); if (nb) out[p++] = acc & 255;
+  const blocks = Math.ceil(p / 255), r = new Uint8Array(1 + p + blocks + 1); r[0] = 8; let q = 1; for (let i = 0; i < p; i += 255) { const l = Math.min(255, p - i); r[q++] = l; r.set(out.subarray(i, i + l), q); q += l; } return r;
+}
+// momentos en los que cambia la imagen: { t: segundo, cs: duración en centésimas }
+function gifTimes(step) {
+  const list = []; R.segs.forEach((s, k) => { const a = Math.round(s.t * 100), len = Math.round(s.end * 100) - a, m = segMedia(k), span = Math.ceil(fxSpan(k) * 100), fx = fxOf(k), at = [0];
+    if (m && m.kind === 'video') for (let c = step; c < len - 1; c += step) at.push(c); else if (span) { if (!fx.hold) for (let c = step; c < span - 1; c += step) at.push(c); if (span < len - 1) at.push(span); }
+    at.forEach((c, i) => list.push({ k, t: s.t + c / 100, cs: Math.max(2, (i + 1 < at.length ? at[i + 1] : len) - c) })); });
+  return list;
+}
+const GIF_MAX = 15e6, GIF_FRAMES = 350, GIF_PIXELS = 300e6;   // límites de X (docs.x.com): 15 MB, 1280 × 1080, 350 fotogramas, 300 Mpx en total
+async function exportGif() {
+  exporting = true; cancelExport = false; audioStop(); full = true; const bar = $('#ovlBar'), title = $('#ovlTitle');
+  $('#ovl').classList.add('on'); title.textContent = 'Preparando el GIF…'; bar.style.width = '0'; const vids = media.filter(m => m.kind === 'video'); vids.forEach(m => m.el.pause());
+  try {
+    let step = 4, times = gifTimes(step); while (times.length > GIF_FRAMES && step < 40) times = gifTimes(++step);
+    if (times.length > GIF_FRAMES) throw new Error(`salen ${times.length} fotogramas y X admite ${GIF_FRAMES}. Acorta la duración o baja la cantidad de cortes.`);
+    const [fw, fh] = FRAMES[S.frame], u16 = v => [v & 255, v >> 8 & 255]; let k = Math.min(1280 / fw, 1080 / fh, 1, Math.sqrt(GIF_PIXELS / times.length / fw / fh)), parts, w, h;
+    for (let turn = 0; ; turn++) {
+      w = Math.floor(fw * k); h = Math.floor(fh * k); out.width = w; out.height = h; await Promise.all(media.map(m => reelBitmap(m, w, h)));
+      const rd = document.createElement('canvas'); rd.width = w; rd.height = h; const g = rd.getContext('2d', { willReadFrequently: true });
+      parts = [new Uint8Array([71, 73, 70, 56, 57, 97, ...u16(w), ...u16(h), 0x70, 0, 0, 0x21, 0xFF, 11, ...new TextEncoder().encode('NETSCAPE2.0'), 3, 1, 0, 0, 0])]; let size = 800, over = 0;
+      for (let i = 0; i < times.length && !cancelExport; i++) {
+        const f = times[i], m = segMedia(f.k); if (m.kind === 'video') await seekTo(m.el, f.t % (m.el.duration || 1));
+        composeReel(f.t + 1e-4); g.drawImage(out, 0, 0); const q = gifIndex(g.getImageData(0, 0, w, h).data, w, h), lz = gifLzw(q.idx);
+        parts.push(new Uint8Array([0x21, 0xF9, 4, 4, ...u16(f.cs), 0, 0, 0x2C, 0, 0, 0, 0, ...u16(w), ...u16(h), 0x87]), q.pal, lz); size += 786 + lz.length;
+        bar.style.width = (i + 1) / times.length * 100 + '%'; title.textContent = `GIF a ${w} × ${h} · fotograma ${i + 1} de ${times.length}…`; await new Promise(r => setTimeout(r, 0));
+        if (size > GIF_MAX - 1000) { over = size * times.length / (i + 1); break; }   // no cabe: se calcula el tamaño que sí y se repite
+      }
+      if (cancelExport || !over) break; if (turn > 6) throw new Error('no cabe en 15 MB. Acorta la duración o usa menos cortes.');
+      k *= Math.min(.96, Math.sqrt(GIF_MAX / over) * .985);
+    }
+    parts.push(new Uint8Array([0x3B]));
+    if (!cancelExport) { const blob = new Blob(parts, { type: 'image/gif' }); download(blob, `reel-x-${S.frame.replace(':', 'x')}-${w}x${h}-${Math.round(R.len)}s.gif`);
+      R.gif = { w, h, frames: times.length, size: blob.size }; if (Math.min(w, h) < 480) alert(`El GIF ha quedado en ${w} × ${h} px para caber en los 15 MB de X.\n\nPara que salga más grande: usa «Corte seco», menos cortes o menos segundos. O exporta en MP4 sin sonido, que se verá mucho mejor.`); }
+  } catch (e) { console.error(e); alert('No se pudo exportar el GIF: ' + (e.message || e)); }
+  vids.forEach(m => m.el.play().catch(() => {}));
+  $('#ovl').classList.remove('on'); exporting = false; setFull(false); t = 0; reelAudio();
+}
 async function exportReel() {
   if (exporting) return;
-  if (!R.buf) return alert('Sube primero la música: los cortes salen de ahí.');
   if (!media.length) return alert('Sube primero tus diseños.');
-  if (!window.VideoEncoder || !window.AudioEncoder) return alert('Para exportar el Reel usa Chrome o Edge actualizados (abre la web o la app instalada, no el archivo suelto).');
+  if (isGif()) return exportGif();
+  if (!R.buf && !REEL.mute) return alert('Sube primero la música: los cortes salen de ahí.');
+  if (!window.VideoEncoder || !(window.AudioEncoder || REEL.mute)) return alert('Para exportar el Reel usa Chrome o Edge actualizados (abre la web o la app instalada, no el archivo suelto).');
   exporting = true; cancelExport = false; audioStop(); setFull(true);
   const w = out.width, h = out.height, fps = REEL.fps, n = Math.max(1, Math.round(R.len * fps)), bar = $('#ovlBar'), title = $('#ovlTitle');
   $('#ovl').classList.add('on'); title.textContent = 'Preparando los diseños…'; bar.style.width = '0';
   const vids = media.filter(m => m.kind === 'video'); vids.forEach(m => m.el.pause());
   try {
     await Promise.all(media.map(m => reelBitmap(m, w, h)));
-    title.textContent = 'Codificando la música…'; const audio = await encodeAudio(R.buf, R.start, n / fps);
+    let audio = null; if (!REEL.mute) { title.textContent = 'Codificando la música…'; audio = await encodeAudio(R.buf, R.start, n / fps); }
     const pick = await pickAvc(w, h, fps, 80e6); if (!pick) throw new Error('este equipo no puede codificar H.264 a este tamaño');
     // cada fotograma muestra el tramo que corresponde a su centro; un corte = un fotograma clave (el diseño entra ya a plena calidad)
     const segOf = i => segAt((i + .5) / fps); let lastKey = 0;
@@ -1664,7 +1762,7 @@ async function exportReel() {
       console.warn('Reel: se prueba otro codificador', cfg.bitrateMode, cfg.hardwareAcceleration, res.err);
     }
     if (!cancelExport) { if (res.err || res.samples.length !== n || !res.avcC) throw res.err || new Error('faltan fotogramas');
-      download(mp4Mux({ w, h, fps, samples: res.samples, avcC: res.avcC, cs: res.cs, audio }), `reel-${S.frame.replace(':', 'x')}-${w}x${h}-${Math.round(R.len)}s.mp4`); }
+      download(mp4Mux({ w, h, fps, samples: res.samples, avcC: res.avcC, cs: res.cs, audio }), `reel-${REEL.dest === 'x' ? 'x' : 'instagram'}-${S.frame.replace(':', 'x')}-${w}x${h}-${Math.round(R.len)}s${REEL.mute ? '-sin-sonido' : ''}.mp4`); }
   } catch (e) { console.error(e); alert('No se pudo exportar el Reel: ' + (e.message || e)); }
   vids.forEach(m => m.el.play().catch(() => {}));
   $('#ovl').classList.remove('on'); exporting = false; setFull(false); t = 0; reelAudio();
