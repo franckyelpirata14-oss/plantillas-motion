@@ -67,6 +67,10 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;bac
 .chip{border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;color:#444;transition:.12s}
 .chip:hover{border-color:#d6d6d2}
 .chip.on{background:#111;color:#fff;border-color:#111}
+.chip.rec{border-color:#1f9d55;color:#157a40;background:#eaf7ef;font-weight:500}
+.chip.rec.on{background:#1f9d55;border-color:#1f9d55;color:#fff}
+.legend{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#157a40;margin-bottom:4px}
+.legend i{width:8px;height:8px;border-radius:50%;background:#1f9d55;flex:none}
 .sub{font-size:12px;color:#444;margin:12px 0 7px}
 .drop{border:1.5px dashed #dcdcd8;border-radius:10px;padding:16px 10px;text-align:center;color:var(--muted);cursor:pointer;transition:.15s;font-size:12px}
 .drop b{display:block;color:var(--text);font-weight:500;font-size:12.5px;margin-bottom:2px}
@@ -1198,7 +1202,7 @@ addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])];
 
 /* ---------- pestaña Reel: tus diseños cortados al ritmo de la música ----------
    Se analiza la canción, se detecta cada golpe y en cada golpe entra el diseño siguiente. */
-const REEL = S.reel = { frame: '4:5', q: 1, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', fx: 'cut', ...(S.reel || {}) };
+const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', fx: 'cut', ...(S.reel || {}) };
 const R = { buf: null, name: '', hits: [], start: 0, len: 6, add: [], del: [], over: {}, segs: [], peaks: null };
 const durS = () => S.mode === 'reel' ? R.len : S.dur;
 
@@ -1371,8 +1375,11 @@ slider(RC, { label: 'Ajuste fino', min: -.15, max: .15, step: .005, get: () => R
 chips(RO, { label: 'Orden', options: { order: 'En orden', shuffle: 'Aleatorio' }, get: () => REEL.order, set: v => { REEL.order = v; if (v === 'shuffle') REEL.seed++; drawWave(); } });
 chips(RO, { label: 'Encaje', options: { cover: 'Llenar pantalla', contain: 'Diseño entero' }, get: () => REEL.fit, set: v => REEL.fit = v });
 chips(RO, { label: 'Efecto en cada golpe', options: { cut: 'Corte seco', zoom: 'Golpe de zoom' }, get: () => REEL.fx, set: v => REEL.fx = v });
-chips(RX, { label: 'Resolución', options: [[1, 'Full HD'], [4 / 3, '2K']], get: () => S.q, set: v => { S.q = v; fit(); } });
-chips(RX, { label: 'Fotogramas por segundo', options: [[30, '30'], [60, '60']], get: () => REEL.fps, set: v => REEL.fps = v });
+// en verde, lo recomendado para Instagram: 2K (lo aconseja Meta) y 30 fps (con cortes secos no hay movimiento que ganar a 60)
+{ const l = document.createElement('div'); l.className = 'legend'; l.innerHTML = '<i></i>Verde = lo mejor para Instagram'; RX.append(l); }
+const recommend = (wrap, label) => wrap.querySelectorAll('.chip').forEach(b => { if (b.textContent === label) { b.classList.add('rec'); b.title = 'Recomendado para Instagram'; } });
+recommend(chips(RX, { label: 'Resolución', options: [[1, 'Full HD'], [4 / 3, '2K']], get: () => S.q, set: v => { S.q = v; fit(); } }), '2K');
+recommend(chips(RX, { label: 'Fotogramas por segundo', options: [[30, '30'], [60, '60']], get: () => REEL.fps, set: v => REEL.fps = v }), '30');
 { const b = document.createElement('button'); b.className = 'btn dark full'; b.textContent = 'Exportar Reel'; b.onclick = () => exportReel(); RX.append(b);
   const n = document.createElement('div'); n.className = 'tipbox'; n.textContent = 'Calidad constante: cada diseño sale nítido desde el primer fotograma del corte. MP4 (H.264) con la música incluida, listo para subir.'; RX.append(n); }
 
