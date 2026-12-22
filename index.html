@@ -1204,7 +1204,7 @@ addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])];
 
 /* ---------- pestaña Reel: tus diseños cortados al ritmo de la música ----------
    Se analiza la canción, se detecta cada golpe y en cada golpe entra el diseño siguiente. */
-const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', fx: 'cut', ...(S.reel || {}) };
+const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', fx: 'cut', fxAmt: 1, fxOn: 'all', ...(S.reel || {}) };
 const R = { buf: null, name: '', hits: [], start: 0, len: 6, add: [], del: [], over: {}, segs: [], peaks: null };
 const durS = () => S.mode === 'reel' ? R.len : S.dur;
 
@@ -1262,9 +1262,10 @@ function reelBuild() {
       if (h.s < thr || h.t < R.start || R.del.some(d => Math.abs(d - h.t) < .012) || R.add.some(a => Math.abs(a - h.t) < gap)) continue;
       const p = auto[auto.length - 1]; if (!p || h.t - p.t >= gap) auto.push(h); else if (h.s > p.s * 1.6) auto[auto.length - 1] = h;
     }
-    cuts = [...R.add, ...auto.map(h => h.t)];
-  } else for (let t = .4; t < R.len; t += .4) cuts.push(t);
-  const list = cuts.map(raw => ({ raw, t: raw + REEL.off - R.start })).filter(c => c.t > .04 && c.t < R.len - .03).sort((a, b) => a.t - b.t);
+    cuts = [...R.add.map(t => ({ raw: t, s: 9 })), ...auto.map(h => ({ raw: h.t, s: h.s }))];
+  } else for (let t = .4; t < R.len; t += .4) cuts.push({ raw: t, s: 1 });
+  const list = cuts.map(c => ({ ...c, t: c.raw + REEL.off - R.start })).filter(c => c.t > .04 && c.t < R.len - .03).sort((a, b) => a.t - b.t);
+  const lim = list.map(c => c.s).sort((a, b) => b - a)[Math.floor(list.length / 3)] || 0; list.forEach(c => c.strong = c.s >= lim);   // golpes fuertes: el tercio con más pegada (y los puestos a mano)
   R.segs = [{ raw: -1, t: 0 }, ...list]; R.segs.forEach((s, i) => s.end = i + 1 < R.segs.length ? R.segs[i + 1].t : R.len);
   drawWave(); reelInfo();
 }
@@ -1288,18 +1289,57 @@ function reelBitmap(m, w, h) {
     if (m.rbWait === key) m.rbWait = null;
   });
 }
-function composeReel(time) {
-  const w = out.width, h = out.height, k = segAt(time), m = segMedia(k);
-  if (REEL.fit === 'contain' || !m) paintBg(ctx, w, h);
+// pinta el diseño del tramo k, limpio y a tamaño completo
+function paintDesign(c, w, h, k) {
+  const m = segMedia(k); if (REEL.fit === 'contain' || !m) paintBg(c, w, h);
   let src, b;
   if (m) {
     const key = `${w}x${h}${REEL.fit}`;
     if (m.rb && m.rb.key === key) { src = m.rb.bmp; b = { ...m.rb.b, sx: 0, sy: 0, sw: src.width, sh: src.height }; }
     else { if (!full) reelBitmap(m, w, h); src = m.el; b = reelBox(...srcSize(src), w, h); }
   } else { const p = placeholders[k % placeholders.length]; if (!p) return; src = p.cv; b = reelBox(...srcSize(src), w, h); }
-  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  if (REEL.fx === 'zoom') { const z = 1 + .07 * Math.exp(-(time - R.segs[k].t) * 9); ctx.translate(w / 2, h / 2); ctx.scale(z, z); ctx.translate(-w / 2, -h / 2); }
-  ctx.drawImage(src, b.sx, b.sy, b.sw, b.sh, b.x, b.y, b.w, b.h); ctx.restore();
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(src, b.sx, b.sy, b.sw, b.sh, b.x, b.y, b.w, b.h);
+}
+/* --- efectos de golpe ---
+   fx(c, L, w, h, e, I, o): L = diseño ya pintado; e = fuerza del golpe (1 al entrar → 0); I = intensidad; o = { k, dt, len, prev() }.
+   Al llegar a 0 se pinta el diseño limpio, así que siempre termina nítido y en su sitio. */
+const layers = {}; const layer = (id, w, h) => { const l = layers[id] = layers[id] || document.createElement('canvas'); if (l.width !== w || l.height !== h) { l.width = w; l.height = h; } const g = l.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; return [l, g]; };
+const about = (c, L, w, h, z, rot = 0, dx = 0, dy = 0) => { c.save(); c.translate(w / 2 + dx, h / 2 + dy); c.rotate(rot); c.scale(z, z); c.drawImage(L, -w / 2, -h / 2); c.restore(); };
+const coverRot = (a, w, h) => Math.cos(a) + Math.abs(Math.sin(a)) * Math.max(w / h, h / w);   // ampliación justa para que al girar no asomen las esquinas
+const FX = {
+  zoom: { name: 'Golpe de zoom', draw(c, L, w, h, e, I) { about(c, L, w, h, 1 + .1 * e * I); } },
+  trail: { name: 'Estela', draw(c, L, w, h, e, I) { const N = 10; for (let j = 0; j < N; j++) { c.globalAlpha = 1 / (j + 1); about(c, L, w, h, 1 + .3 * e * I * j / N); } c.globalAlpha = 1; } },
+  shake: { name: 'Sacudida', draw(c, L, w, h, e, I, o) { const a = Math.min(w, h) * .03 * e * I, r = .012 * e * I * Math.sin(o.dt * 70 + o.k); about(c, L, w, h, coverRot(r, w, h) + .07 * e * I, r, a * Math.sin(o.dt * 95 + o.k * 2), a * Math.cos(o.dt * 78 + o.k * 5)); } },
+  tilt: { name: 'Giro', draw(c, L, w, h, e, I, o) { const r = (o.k % 2 ? 1 : -1) * 7 * DEG * e * I; about(c, L, w, h, coverRot(r, w, h), r); } },
+  push: { name: 'Empujón', time: .2, lead: .035, draw(c, L, w, h, e, I, o) {   // el diseño nuevo empuja al anterior, cada vez desde un lado
+    const P0 = o.prev(); if (!P0) return void c.drawImage(L, 0, 0); const [x, y] = [[1, 0], [0, 1], [-1, 0], [0, -1]][o.k % 4], X = Math.round(x * w * e), Y = Math.round(y * h * e);
+    c.drawImage(P0, X - x * w, Y - y * h); c.drawImage(L, X, Y); } },
+  flash: { name: 'Flash', draw(c, L, w, h, e, I) { c.drawImage(L, 0, 0); c.globalAlpha = Math.min(1, .85 * e * I); c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.globalAlpha = 1; } },
+  invert: { name: 'Negativo', hold: .08, draw(c, L, w, h) { c.drawImage(L, 0, 0); c.globalCompositeOperation = 'difference'; c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.globalCompositeOperation = 'source-over'; } },
+  rgb: { name: 'Colores separados', draw(c, L, w, h, e, I, o) {   // rojo, verde y azul desplazados, como una impresión mal registrada
+    const d = w * .03 * e * I, z = 1 + 2 * d / w; c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
+    [['#f00', -1], ['#0f0', 0], ['#00f', 1]].forEach(([col, s]) => { const [t2, g] = layer('ch', w, h); g.drawImage(L, 0, 0); g.globalCompositeOperation = 'multiply'; g.fillStyle = col; g.fillRect(0, 0, w, h); c.globalCompositeOperation = 'lighter'; about(c, t2, w, h, z, 0, s * d, s * d * .35 * (o.k % 2 ? 1 : -1)); });
+    c.globalCompositeOperation = 'source-over'; } },
+  glitch: { name: 'Glitch', draw(c, L, w, h, e, I, o) { c.drawImage(L, 0, 0); const st = Math.floor(o.dt * 30), N = 16; let y = 0;
+    for (let j = 0; j < N && y < h; j++) { const q = o.k * 31 + st * 17 + j, hh = Math.min(h - y, Math.max(2, Math.round(h / N * (.4 + 1.6 * hash(q))))), dx = hash(q + .5) < .35 ? 0 : Math.round((hash(q + .7) - .5) * w * .35 * e * I);
+      if (dx) { c.drawImage(L, 0, y, w, hh, dx, y, w, hh); c.drawImage(L, 0, y, w, hh, dx - Math.sign(dx) * w, y, w, hh); } y += hh; } } },
+  pixel: { name: 'Pixelado', draw(c, L, w, h, e, I) { const px = Math.max(1, w * .07 * e * I), a = Math.max(1, Math.round(w / px)), b = Math.max(1, Math.round(h / px)); if (px < 1.5) return void c.drawImage(L, 0, 0);
+    const [t2, g] = layer('px', a, b); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(L, 0, 0, a, b); c.imageSmoothingEnabled = false; c.drawImage(t2, 0, 0, w, h); c.imageSmoothingEnabled = true; } },
+};
+const MIX = Object.keys(FX);
+// "Mezcla": un efecto distinto en cada golpe, sin repetir dos seguidos
+const fxOf = k => { if (REEL.fx !== 'mix') return FX[REEL.fx]; const n = MIX.length; return FX[MIX[(Math.floor(k / n) * 3 + k * 3 + REEL.seed) % n]]; };
+function composeReel(time) {
+  const w = out.width, h = out.height, k = segAt(time), s = R.segs[k], dt = Math.max(0, time - s.t), len = s.end - s.t, fx = fxOf(k); let e = 0;
+  if (fx && k && (REEL.fxOn !== 'strong' || s.strong)) {
+    if (fx.hold) e = dt < Math.min(fx.hold, len * .5) - 1e-4 ? 1 : 0;
+    else e = Math.pow(clamp(1 - (dt + (fx.lead || 0)) / Math.min(fx.time || .32, len * .8), 0, 1), 3);   // siempre acaba antes del corte siguiente
+  }
+  ctx.save();
+  if (e < .004) paintDesign(ctx, w, h, k);
+  else { const [L, g] = layer('cur', w, h); paintDesign(g, w, h, k);
+    fx.draw(ctx, L, w, h, e, REEL.fxAmt, { k, dt, len, prev() { if (!k) return null; const [p, q] = layer('prev', w, h); paintDesign(q, w, h, k - 1); return p; } }); }
+  ctx.restore();
 }
 
 /* --- música --- */
@@ -1385,7 +1425,10 @@ slider(RC, { label: 'Ajuste fino', min: -.15, max: .15, step: .005, get: () => R
   const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Volver a los cortes automáticos'; b.onclick = () => { R.add = []; R.del = []; R.over = {}; reelBuild(); }; RC.append(b); }
 chips(RO, { label: 'Orden', options: { order: 'En orden', shuffle: 'Aleatorio' }, get: () => REEL.order, set: v => { REEL.order = v; if (v === 'shuffle') REEL.seed++; drawWave(); } });
 chips(RO, { label: 'Encaje', options: { cover: 'Llenar pantalla', contain: 'Diseño entero' }, get: () => REEL.fit, set: v => { REEL.fit = v; fit(); } });
-chips(RO, { label: 'Efecto en cada golpe', options: { cut: 'Corte seco', zoom: 'Golpe de zoom' }, get: () => REEL.fx, set: v => REEL.fx = v });
+chips(RO, { label: 'Efecto en cada golpe', options: { cut: 'Corte seco', ...Object.fromEntries(Object.entries(FX).map(([id, f]) => [id, f.name])), mix: '✦ Mezcla' }, get: () => REEL.fx, set: v => { if (v === 'mix' && REEL.fx === 'mix') REEL.seed++; REEL.fx = v; fxSync(); } });
+const fxCtls = [slider(RO, { label: 'Intensidad', min: .2, max: 2, step: .05, get: () => REEL.fxAmt, set: v => REEL.fxAmt = v, fmt: pct }),
+  chips(RO, { label: 'Aplicar en', options: { all: 'Todos los golpes', strong: 'Solo los fuertes' }, get: () => REEL.fxOn, set: v => REEL.fxOn = v })];
+const fxSync = () => fxCtls.forEach(el => el.classList.toggle('xhide', REEL.fx === 'cut')); syncs.push(fxSync); fxSync();
 // en verde, lo recomendado para Instagram: 2K (lo aconseja Meta) y 30 fps (con cortes secos no hay movimiento que ganar a 60)
 { const l = document.createElement('div'); l.className = 'legend'; l.innerHTML = '<i></i>Verde = lo mejor para Instagram'; RX.append(l); }
 const recommend = (wrap, label) => wrap.querySelectorAll('.chip').forEach(b => { if (b.textContent === label) { b.classList.add('rec'); b.title = 'Recomendado para Instagram'; } });
