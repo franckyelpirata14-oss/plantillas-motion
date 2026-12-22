@@ -19,11 +19,15 @@ Arrastra tus diseños, elige una plantilla, ajusta y exporta. Todo funciona en e
 - **3D y perspectiva:** Anillo, Tótem, Órbita, Espiral, Esfera, Vórtice, Túnel, Vuelo
 - **Rejilla y ritmo:** Revelado, Volteo, Caída, Abanico, Rueda
 
+**Modo Reel** (exporta MP4 con música)
+
+- Sube una canción y tus diseños: detecta los golpes y cambia de diseño en cada uno. Cortes editables en la línea de tiempo.
+
 **Modo Imagen** (exporta PNG)
 
 - **Muros y mockups:** Muro de chinchetas
 
-Formatos 16:9, 4:3, 1:1, 4:5, 3:4, 2:3 y 9:16. Fondo, texto, logo, sombras, esquinas y proporción de tarjeta ajustables.
+Formatos 16:9, 4:3, 1:1, 4:5, 3:4, 2:3 y 9:16. Fondo, sombras, esquinas y proporción de tarjeta ajustables.
 
 ## Notas
 
