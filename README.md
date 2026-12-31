@@ -19,9 +19,10 @@ Arrastra tus diseños, elige una plantilla, ajusta y exporta. Todo funciona en e
 - **3D y perspectiva:** Anillo, Tótem, Órbita, Espiral, Esfera, Vórtice, Túnel, Vuelo
 - **Rejilla y ritmo:** Revelado, Volteo, Caída, Abanico, Rueda
 
-**Modo Reel** (exporta MP4 con música)
+**Modo Reel IG / GIF X** (exporta MP4 con música para Instagram y GIF para X)
 
 - Sube una canción y tus diseños: detecta los golpes y cambia de diseño en cada uno. Cortes editables en la línea de tiempo.
+- 20 opciones de animación 2D: pantalla completa (Directo, Barrido, Persiana, Apertura, Mosaico, Detalle, Zoom lento, Mezcla), tarjetas (Pila, Tira, Carrusel, Abanico, Marcos, Collage) y rejillas (Mitades, Franjas, Rejilla, Selección, Columnas, Acordeón). Se combinan con los efectos de golpe.
 
 **Modo Imagen** (exporta PNG)
 
