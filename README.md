@@ -24,8 +24,9 @@ Arrastra tus diseños, elige una plantilla, ajusta y exporta. Todo funciona en e
 - Sube una canción y tus diseños: detecta los golpes y cambia de diseño en cada uno. Cortes editables en la línea de tiempo.
 - 20 opciones de animación 2D: pantalla completa (Directo, Barrido, Persiana, Apertura, Mosaico, Detalle, Zoom lento, Mezcla), tarjetas (Pila, Tira, Carrusel, Abanico, Marcos, Collage) y rejillas (Mitades, Franjas, Rejilla, Selección, Columnas, Acordeón). Se combinan con los efectos de golpe.
 
-**Modo Imagen** (exporta PNG)
+**Modo Imagen** (exporta PNG o JPG)
 
+- **Todos en una imagen:** Cuadrícula (piezas iguales) y Mosaico (distintos tamaños, sin recortar). La hoja se ajusta sola, las piezas se cambian arrastrando y sale en JPG de menos de 5 MB para X.
 - **Muros y mockups:** Muro de chinchetas
 
 Formatos 16:9, 4:3, 1:1, 4:5, 3:4, 2:3 y 9:16. Fondo, sombras, esquinas y proporción de tarjeta ajustables.

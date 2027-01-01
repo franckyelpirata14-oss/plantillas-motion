@@ -732,7 +732,83 @@ function pinHead(c, x, y, pr) {
   const g = c.createRadialGradient(x - pr * .35, y - pr * .4, pr * .08, x, y, pr); g.addColorStop(0, '#ffffff'); g.addColorStop(.45, '#bdbdbb'); g.addColorStop(1, '#585856');
   c.fillStyle = g; c.beginPath(); c.arc(x, y, pr, 0, TAU); c.fill(); c.restore();
 }
+/* ---------- todos los diseños en una imagen ----------
+   Cuadrícula: celdas iguales. Mosaico: piezas de distinto tamaño que encajan sin recortar ningún diseño.
+   La distribución se calcula para un ancho de 1000; la hoja «Ajustado» toma la forma del conjunto, con el mismo margen por los cuatro lados. */
+const sheetPool = () => media.length ? media.map(m => ({ m, src: m.el, r: m.nat || .8 })) : placeholders.map((p, k) => ({ src: p.cv, r: p.cv.width / p.cv.height }));
+const SHEET_ASP = 1.25, sheetCache = new Map();
+function rng(seed) { let a = seed * 2654435761 >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let x = Math.imul(a ^ a >>> 15, 1 | a); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+// columnas que mejor llenan la hoja: filas completas y una forma parecida a `target`
+function sheetCols(n, r, target) {
+  let best = 1, bs = 1e9; for (let c = 1; c <= n; c++) { const rows = Math.ceil(n / c), e = c * rows - n, s = Math.abs(Math.log(c * r / rows / target)) + (e ? .35 + .3 * e / c : 0); if (s < bs - 1e-9) { bs = s; best = c; } } return best;
+}
+// árbol de filas y columnas; cada nodo cumple alto = a · ancho + b, así todo encaja exacto
+function sheetTree(rs, rand, g) {
+  const make = (i, j, row) => {
+    if (j - i === 1) return { i, a: 1 / rs[i], b: 0 };
+    const n = j - i, k = Math.min(n, rand() < .6 ? 2 : rand() < .7 ? 3 : 4), cuts = new Set(); while (cuts.size < k - 1) cuts.add(i + 1 + Math.floor(rand() * (n - 1)));
+    const at = [i, ...[...cuts].sort((x, y) => x - y), j], kids = at.slice(1).map((e, q) => make(at[q], e, !row)), gs = g * (kids.length - 1);
+    if (!row) return { kids, a: kids.reduce((s, x) => s + x.a, 0), b: kids.reduce((s, x) => s + x.b, 0) + gs };
+    const A = kids.reduce((s, x) => s + 1 / x.a, 0), B = kids.reduce((s, x) => s + x.b / x.a, 0); return { kids, row, a: 1 / A, b: (B - gs) / A };
+  };
+  return make(0, rs.length, rand() < .5);
+}
+function sheetPlace(t, x, y, w, g, out) {
+  const h = t.a * w + t.b; if (!t.kids) { out[t.i] = { x, y, w, h }; return h; }
+  for (const k of t.kids) { if (t.row) { const kw = (h - k.b) / k.a; sheetPlace(k, x, y, kw, g, out); x += kw + g; } else y += sheetPlace(k, x, y, w, g, out) + g; } return h;
+}
+function sheetLayout(kind, Pp, target) {
+  const pool = sheetPool(), n = pool.length, rs = pool.map(p => p.r); if (!n) return { W: 1000, H: 800, g: 0, boxes: [] };
+  const key = [kind, rs.map(r => r.toFixed(3)), Pp.ratio, Pp.cols, Pp.sgap, Pp.seed, target.toFixed(3)].join('|'); if (sheetCache.has(key)) return sheetCache.get(key);
+  let res; const W = 1000;
+  if (kind === 'sheet') {
+    const r = RATIOS[Pp.ratio] || [...rs].sort((a, b) => a - b)[n >> 1], cols = clamp(Pp.cols || sheetCols(n, r, target), 1, n), rows = Math.ceil(n / cols); let g = 0, cw = 0, H = W;
+    for (let i = 0; i < 6; i++) { g = Pp.sgap * Math.sqrt(W * H); cw = (W - g * (cols - 1)) / cols; H = rows * cw / r + g * (rows - 1); }
+    res = { W, H, boxes: rs.map((_, i) => { const row = Math.floor(i / cols), inRow = row === rows - 1 ? n - row * cols : cols, x0 = (W - inRow * cw - (inRow - 1) * g) / 2; return { x: x0 + (i % cols) * (cw + g), y: row * (cw / r + g), w: cw, h: cw / r }; }) };
+  } else {
+    const rand = rng(Pp.seed || 1), g = Pp.sgap * W / Math.sqrt(target); let bs = 1e9;
+    // cada «Otra composición» busca otra forma de hoja (si es libre) y otro contraste entre piezas grandes y pequeñas
+    const first = (Pp.seed || 1) === 1, aim = first || target !== SHEET_ASP ? target : target * (.6 + .9 * rand()), want = first ? 0 : 2 + 7 * rand();
+    for (let q = 0; q < (n < 4 ? 60 : 2500); q++) {
+      const t = sheetTree(rs, rand, g), H = t.a * W + t.b; if (!(H > 0)) continue; const b = []; sheetPlace(t, 0, 0, W, g, b);
+      let lo = 1e12, hi = 0, bad = false; for (const c of b) { if (!(c.w > 20 && c.h > 20)) { bad = true; break; } const a = c.w * c.h; lo = Math.min(lo, a); hi = Math.max(hi, a); } if (bad) continue;
+      const v = hi / lo, s = 2.2 * Math.abs(Math.log(W / H / aim)) + (want ? .18 * Math.abs(v - want) + .25 * rand() : (v > 5 ? (v - 5) * .12 : 0) + (n > 3 && v < 2 ? .5 * (2 - v) : 0)) - .25 * (b[0].w * b[0].h / hi);
+      if (s < bs) { bs = s; res = { W, H, boxes: b }; }
+    }
+    if (!res) return sheetLayout('sheet', Pp, target);
+  }
+  if (sheetCache.size > 200) sheetCache.clear(); sheetCache.set(key, res); return res;
+}
+const sheetTarget = () => { if (S.frame === 'Ajustado') return SHEET_ASP; const [w, h] = FRAMES[S.frame]; return w / h; };
+function sheetFrame() { const id = cur.sheet ? cur.id : 'sheet', Pp = cur.sheet ? P : { ...BASE_P, sgap: .007, margin: .06, ratio: 'Auto' }, L = sheetLayout(id, Pp, SHEET_ASP), M = 2 * Pp.margin * Math.sqrt(L.W * L.H), k = 1920 / Math.max(L.W + M, L.H + M); return [Math.round((L.W + M) * k), Math.round((L.H + M) * k)]; }
+// posición de cada pieza, en píxeles enteros para que los bordes salgan nítidos
+function sheetBoxes(kind, Pp, w, h, target) {
+  const L = sheetLayout(kind, Pp, target), M = Pp.margin * Math.sqrt(L.W * L.H), k = Math.min(w / (L.W + 2 * M), h / (L.H + 2 * M)), x0 = (w - L.W * k) / 2, y0 = (h - L.H * k) / 2;
+  return L.boxes.map(b => { const x = Math.round(x0 + b.x * k), y = Math.round(y0 + b.y * k); return { x, y, w: Math.round(x0 + (b.x + b.w) * k) - x, h: Math.round(y0 + (b.y + b.h) * k) - y }; });
+}
+const SHEET = { drag: null, over: -1, sharp: null, key: '' };   // arrastre en curso y, al exportar, las piezas ya reducidas
+function sheetPiece(c, src, b, Pp, alpha = 1) {
+  const R0 = Pp.rad / 100 * Math.min(b.w, b.h); c.save(); c.globalAlpha = alpha;
+  if (Pp.sh > 0) { const s = Math.min(b.w, b.h); c.save(); c.shadowColor = `rgba(0,0,0,${.35 * Pp.sh})`; c.shadowBlur = s * .09; c.shadowOffsetY = s * .025; c.fillStyle = '#000'; ED.rr(c, b.x + 1, b.y + 1, b.w - 2, b.h - 2, R0); c.fill(); c.restore(); }
+  ED.cover(c, src, b.x, b.y, b.w, b.h, 0, R0); c.restore();
+}
+// copia ligera para la vista previa
+function sheetPreview(p) {
+  const m = p.m; if (!m || m.kind !== 'img') return p.src; if (m.pv) return m.pv;
+  const [sw, sh] = [m.el.naturalWidth, m.el.naturalHeight], k = Math.min(1, 1000 / Math.max(sw, sh)), cv = document.createElement('canvas'); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k); const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(m.el, 0, 0, cv.width, cv.height); return m.pv = cv;
+}
+function drawSheet(kind) {
+  return function (c, w, h, T, Pp) {
+    const live = c === ctx, pool = sheetPool(), B = sheetBoxes(kind, Pp, w, h, live ? sheetTarget() : w / h), d = live && !full ? SHEET.drag : null;
+    pool.forEach((p, i) => { if (B[i]) sheetPiece(c, SHEET.sharp ? SHEET.sharp[i] : sheetPreview(p), B[i], Pp, d && d.i === i ? .25 : 1); });
+    if (!d || !B[d.i]) return;
+    const o = B[SHEET.over]; if (o && SHEET.over !== d.i) { c.lineWidth = Math.max(2, w * .004); c.strokeStyle = '#2f6bff'; c.strokeRect(o.x, o.y, o.w, o.h); }
+    const b = B[d.i]; sheetPiece(c, sheetPreview(pool[d.i]), { x: d.x - d.dx * b.w * .9, y: d.y - d.dy * b.h * .9, w: b.w * .9, h: b.h * .9 }, { ...Pp, sh: .8 });
+  };
+}
 const IMG_TEMPLATES = [
+  { id: 'sheet', name: 'Cuadrícula', sheet: true, d: { ratio: 'Auto', cols: 0, sgap: .007, margin: .06, rad: 0, sh: 0, seed: 1, file: 'x' }, draw2d: drawSheet('sheet') },
+  { id: 'mosaic', name: 'Mosaico', sheet: true, d: { ratio: 'Auto', cols: 0, sgap: .007, margin: .06, rad: 0, sh: 0, seed: 1, file: 'x' }, draw2d: drawSheet('mosaic') },
   { id: 'pinboard', name: 'Muro de chinchetas', ownText: true, d: { count: 16, size: .82, gap: .1, ratio: '3:4', dist: 'scatter', seed: 1 },
     draw2d(c, w, h, T, Pp) {
       const u = Math.min(w, h) / 1080, pool = ED.pool(), r = ED.ratio(Pp), n = Math.max(1, Math.round(Pp.count)), g = Pp.gap;
@@ -771,6 +847,7 @@ const IMG_TEMPLATES = [
 ];
 IMG_TEMPLATES.forEach(t => { t.ed = true; t.still = true; TEMPLATES.push(t); });
 const CATS = [
+  ['Todos en una imagen', ['sheet', 'mosaic'], 'image'],
   ['Muros y mockups', ['pinboard'], 'image'],
   ['Editorial', ['diptych', 'binder', 'notepad', 'bloc', 'contact', 'magazine', 'flash', 'marquee', 'index']],
   ['Transiciones', ['bento', 'slit', 'accordion']],
@@ -782,14 +859,16 @@ const CATS = [
 const BASE_P = { count: 12, size: .4, gap: .1, tilt: 0, yaw: 0, roll: 0, fov: 30, zoom: 1, fade: 0, ratio: '4:5' };
 const tplDefaults = t => ({ ...BASE_P, ...t.d });
 const FRAMES = { '16:9': [1920, 1080], '4:3': [1440, 1080], '1:1': [1080, 1080], '4:5': [1080, 1350], '3:4': [1080, 1440], '2:3': [1080, 1620], '9:16': [1080, 1920] };
+Object.defineProperty(FRAMES, 'Ajustado', { get: () => sheetFrame() });   // la hoja toma la forma del conjunto (solo en «Todos en una imagen»)
 const RATIOS = { 'Auto': 0, '1:1': 1, '4:5': .8, '3:4': .75, '4:3': 4 / 3, '16:9': 16 / 9, '9:16': 9 / 16 };
 
 /* ---------- estado ---------- */
-const S = { tpl: 'hero', frame: '16:9', mode: 'motion', lastMotion: 'hero', lastImage: 'pinboard', radius: 4, shadow: .35, edge: 0, bgType: 'solid', bg1: '#f4f4f2', bg2: '#e4e4e0',
+const S = { tpl: 'hero', frame: '16:9', mode: 'motion', lastMotion: 'hero', lastImage: 'sheet', radius: 4, shadow: .35, edge: 0, bgType: 'solid', bg1: '#f4f4f2', bg2: '#e4e4e0',
   title: '', sub: '', pattern: 'Made by hand — not by chance', tpos: 'bottom', tsize: 56, tcolor: '#111111', logoPos: 'br', logoSize: 56, dur: 12, q: 1, fps: 60,
   expTab: 'basic', dest: 'x', br: 20, gop: 1, engine: 'frames' };   // exportación pro: Mbps, segundos entre fotogramas clave, motor
 let P = {};
 try { const s = JSON.parse(localStorage.getItem('motion-studio') || '{}'); Object.assign(S, s.S || {}); P = s.P || {}; } catch (e) {}
+if (!S.sheetNew) { S.sheetNew = true; if (S.mode !== 'image') S.lastImage = 'sheet'; }   // la primera vez, Imagen abre en la cuadrícula
 S.title = ''; S.sub = ''; S.pattern = 'Made by hand — not by chance';   // ya no hay sección de texto: las plantillas usan su texto por defecto
 let cur = TEMPLATES.find(t => t.id === S.tpl) || TEMPLATES[0];
 P = { ...tplDefaults(cur), ...(P && Object.keys(P).length ? P : {}) };
@@ -962,6 +1041,11 @@ function compose(T) {
   updateVideos();
   const w = out.width, h = out.height;
   if (cur.still) T = 0;
+  if (cur.sheet) {
+    if (S.frame === 'Ajustado' && !full) { const f = FRAMES.Ajustado.join(); if (f !== SHEET.frame) { SHEET.frame = f; fit(); } }
+    const d = SHEET.drag, key = [cur.id, w, h, out.width, out.height, S.frame, S.bgType, S.bg1, S.bg2, media.map(m => m.id), JSON.stringify(P), d && [d.i, d.x, d.y, SHEET.over], placeholders.length, media.some(m => m.kind === 'video') && performance.now()].join('|');
+    if (key === SHEET.key) return; SHEET.key = key; paintBg(ctx, out.width, out.height); ctx.save(); cur.draw2d(ctx, out.width, out.height, 0, P); ctx.restore(); return;
+  }
   if (cur.draw2d) { paintBg(ctx, w, h); ctx.save(); cur.draw2d(ctx, w, h, T, P); ctx.restore(); return; }
   drawScene(cur, P, T, w, h);
   paintBg(ctx, w, h); ctx.drawImage(gc, 0, 0);
@@ -971,10 +1055,11 @@ function compose(T) {
 const stage = $('#stage');
 let full = false;
 function fit() {
+  SHEET.key = '';
   const [fw, fh] = FRAMES[S.frame], r = stage.getBoundingClientRect(), pad = 48;
   const k = Math.min((r.width - pad * 2) / fw, (r.height - pad * 2) / fh), cw = Math.max(50, fw * k), ch = Math.max(50, fh * k);
   out.style.width = cw + 'px'; out.style.height = ch + 'px';
-  $('#frameSize').textContent = S.mode === 'reel' && isGif() ? 'GIF: el mayor tamaño que quepa en 15 MB' : `Exporta a ${Math.round(fw * S.q)} × ${Math.round(fh * S.q)} px`;
+  $('#frameSize').textContent = S.mode === 'image' && cur.sheet ? (k => `Exporta a ${Math.round(fw * k)} × ${Math.round(fh * k)} px`)((P.file === 'png' ? 6000 : 4096) / Math.max(fw, fh)) : S.mode === 'reel' && isGif() ? 'GIF: el mayor tamaño que quepa en 15 MB' : `Exporta a ${Math.round(fw * S.q)} × ${Math.round(fh * S.q)} px`;
   if (S.mode === 'reel' && reelCrops()) { const f = frameOf(media[0]), w = document.createElement('div'); w.style.cssText = 'color:#c2410c;margin-top:6px';
     w.textContent = '⚠ Este formato corta tus diseños.' + (f && f !== S.frame ? ` Son ${f}: elige ese para que salgan enteros.` : ' Elige «Diseño entero» en Montaje.'); $('#frameSize').append(w); }
   if (!full) { const dpr = Math.max(1, devicePixelRatio || 1), s = Math.min(S.q, cw * dpr / fw); out.width = Math.round(fw * s); out.height = Math.round(fh * s); }
@@ -1031,12 +1116,15 @@ CATS.forEach(([cat, ids, mode = 'motion']) => {
 tplBox.remove(); document.querySelector('.left > .ttl').remove();
 function selectTpl(id, keep) {
   const prevRatio = P.ratio;
-  cur = TEMPLATES.find(t => t.id === id); S.tpl = id; if (!keep) P = tplDefaults(cur);
+  const was = cur; cur = TEMPLATES.find(t => t.id === id); S.tpl = id;
+  if (cur.sheet && !was.sheet) { if (S.frame !== 'Ajustado') S.frameBack = S.frame; S.frame = 'Ajustado'; } else if (!cur.sheet && S.frame === 'Ajustado') S.frame = S.frameBack || '16:9'; if (!keep) P = tplDefaults(cur);
   if (P.ratio !== prevRatio) rebuildTextures();
   document.querySelectorAll('.tpl').forEach(b => b.classList.toggle('on', b.dataset.id === id));
   $('#tplName').textContent = '· ' + cur.name; countCtl.classList.toggle('hidden', !!cur.hero);
   only3d.forEach(el => el.classList.toggle('hidden', !!cur.ed));
   countCtl.querySelector('.lab span').textContent = cur.still ? 'Nº de hojas' : cur.ed ? 'Cortes por loop' : 'Nº de tarjetas';
+  if (was.sheet || cur.sheet) fit();
+  countCtl.classList.toggle('hidden', !!cur.hero || !!cur.sheet);
   if (cur.still) S.lastImage = id; else S.lastMotion = id;
   document.querySelectorAll('.onlyPin').forEach(el => el.classList.toggle('hidden', cur.id !== 'pinboard'));
   syncs.forEach(s => s()); save();
@@ -1062,14 +1150,21 @@ function setMode(m) {
 }
 
 // formato
-chips($('#frameChips'), { options: Object.keys(FRAMES), get: () => S.frame, set: v => { S.frame = v; fit(); } });
-$('#frameChips').querySelectorAll('.chip').forEach(b => { const [w, h] = FRAMES[b.textContent]; b.title = `${w} × ${h} px`; });
+chips($('#frameChips'), { options: ['Ajustado', ...Object.keys(FRAMES)], get: () => S.frame, set: v => { S.frame = v; fit(); } });
+$('#frameChips').querySelectorAll('.chip').forEach(b => { if (b.textContent === 'Ajustado') { b.classList.add('onlySheet'); b.title = 'La hoja toma la forma de tus diseños, con el mismo margen por los cuatro lados'; return; } const [w, h] = FRAMES[b.textContent]; b.title = `${w} × ${h} px`; });
 
 // composición
 const L_ = $('#secLayout');
 const countCtl = slider(L_, { label: 'Nº de tarjetas', min: 3, max: 80, step: 1, get: () => P.count, set: v => P.count = v });
-slider(L_, { label: 'Tamaño', min: .1, max: 1.2, step: .01, get: () => P.size, set: v => P.size = v, fmt: pct });
-slider(L_, { label: 'Separación', min: 0, max: .8, step: .01, get: () => P.gap, set: v => P.gap = v, fmt: pct });
+slider(L_, { label: 'Tamaño', min: .1, max: 1.2, step: .01, get: () => P.size, set: v => P.size = v, fmt: pct }).classList.add('noSheet');
+slider(L_, { label: 'Separación', min: 0, max: .8, step: .01, get: () => P.gap, set: v => P.gap = v, fmt: pct }).classList.add('noSheet');
+{ const n = document.createElement('div'); n.className = 'tipbox onlySheet'; n.style.cssText = 'margin:0 0 12px'; n.textContent = 'Arrastra una pieza encima de otra en la imagen para intercambiarlas.'; L_.append(n); }
+chips(L_, { label: 'Columnas', options: [[0, 'Auto'], ...[1, 2, 3, 4, 5, 6, 7, 8, 10].map(c => [c, String(c)])], get: () => P.cols || 0, set: v => P.cols = v }).classList.add('onlySheet', 'onlyGrid');
+{ const b = document.createElement('button'); b.className = 'btn full onlySheet onlyMosaic'; b.style.marginTop = '0'; b.textContent = 'Otra composición'; b.onclick = () => { P.seed = (P.seed || 1) + 1; save(); }; L_.append(b); }
+slider(L_, { label: 'Margen', min: 0, max: .2, step: .005, get: () => P.margin ?? .06, set: v => P.margin = v, fmt: v => (v * 100).toFixed(1).replace('.', ',') + '%' }).classList.add('onlySheet');
+slider(L_, { label: 'Separación', min: 0, max: .06, step: .001, get: () => P.sgap ?? .007, set: v => P.sgap = v, fmt: v => (v * 100).toFixed(1).replace('.', ',') + '%' }).classList.add('onlySheet');
+slider(L_, { label: 'Esquinas', min: 0, max: 25, step: .5, get: () => P.rad ?? 0, set: v => P.rad = v, fmt: v => v + '%' }).classList.add('onlySheet');
+slider(L_, { label: 'Sombra', min: 0, max: 1, step: .01, get: () => P.sh ?? 0, set: v => P.sh = v, fmt: pct }).classList.add('onlySheet');
 const only3d = [
   slider(L_, { label: 'Inclinación', min: -80, max: 80, step: 1, get: () => P.tilt, set: v => P.tilt = v, fmt: deg }),
   slider(L_, { label: 'Giro', min: -80, max: 80, step: 1, get: () => P.yaw, set: v => P.yaw = v, fmt: deg }),
@@ -1084,10 +1179,10 @@ chips(L_, { label: 'Hojas con imagen', options: { scatter: 'Salteadas', order: '
 { const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Restablecer composición'; b.onclick = () => selectTpl(cur.id); L_.append(b); }
 
 // tarjetas
-const C_ = $('#secCard');
+const C_ = $('#secCard'); C_.classList.add('hideMosaic');
 chips(C_, { label: 'Proporción', options: Object.keys(RATIOS).map(k => [k, k === '4:5' ? '4:5 · 2160×2700' : k]), get: () => P.ratio, set: v => { P.ratio = v; rebuildTextures(); scheduleThumbs(); } });
-slider(C_, { label: 'Esquinas', min: 0, max: 25, step: .5, get: () => S.radius, set: v => S.radius = v, fmt: v => v + '%' });
-slider(C_, { label: 'Sombra', min: 0, max: 1, step: .01, get: () => S.shadow, set: v => S.shadow = v, fmt: pct });
+slider(C_, { label: 'Esquinas', min: 0, max: 25, step: .5, get: () => S.radius, set: v => S.radius = v, fmt: v => v + '%' }).classList.add('noSheet');
+slider(C_, { label: 'Sombra', min: 0, max: 1, step: .01, get: () => S.shadow, set: v => S.shadow = v, fmt: pct }).classList.add('noSheet');
 only3d.push(slider(C_, { label: 'Borde cristal', min: 0, max: 1, step: .01, get: () => S.edge, set: v => S.edge = v, fmt: pct }));
 
 // fondo
@@ -1172,8 +1267,53 @@ chips(E_, { label: 'Motor', options: [['frames', 'Fotograma a fotograma'], ['rea
   // cualquier cambio en el panel (chips y deslizadores) actualiza el resumen
   const later = () => setTimeout(updatePro, 0); E_.addEventListener('click', later); E_.addEventListener('input', later); }
 { const b = document.createElement('button'); b.className = 'btn dark full onlyVideo'; b.textContent = 'Exportar vídeo'; b.onclick = () => exportVideo(S.expTab === 'pro' ? S.dest : ''); E_.append(b);
-  const p = document.createElement('button'); p.className = 'btn dark full'; p.dataset.mode = 'image'; p.textContent = 'Exportar PNG'; p.onclick = () => $('#pngBtn').click(); E_.append(p);
+  const p = document.createElement('button'); p.className = 'btn dark full'; p.dataset.mode = 'image'; p.textContent = 'Exportar PNG'; p.classList.add('noSheet'); p.onclick = () => $('#pngBtn').click(); E_.append(p);
   const n = document.createElement('div'); n.className = 'note onlyVideo tabBasic'; n.id = 'fmtNote'; E_.append(n); }
+
+
+/* ---------- todos en una imagen: arrastrar piezas, controles y exportación ---------- */
+{
+  const pos = e => { const r = out.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * out.width, y: (e.clientY - r.top) / r.height * out.height }; };
+  const hit = p => sheetBoxes(cur.id, P, out.width, out.height, sheetTarget()).findIndex(b => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h);
+  const on = () => S.mode === 'image' && cur.sheet && media.length > 1 && !exporting;
+  out.addEventListener('pointerdown', e => { if (!on() || e.button) return; const p = pos(e), i = hit(p); if (i < 0) return; const b = sheetBoxes(cur.id, P, out.width, out.height, sheetTarget())[i];
+    SHEET.drag = { i, ...p, dx: (p.x - b.x) / b.w, dy: (p.y - b.y) / b.h }; SHEET.over = i; out.setPointerCapture(e.pointerId); e.preventDefault(); });
+  out.addEventListener('pointermove', e => { if (!on()) { out.style.cursor = ''; return; } const p = pos(e); if (SHEET.drag) { Object.assign(SHEET.drag, p); SHEET.over = hit(p); } out.style.cursor = SHEET.drag ? 'grabbing' : hit(p) >= 0 ? 'grab' : ''; });
+  out.addEventListener('pointerup', () => { const d = SHEET.drag; if (!d) return; SHEET.drag = null; const j = SHEET.over; SHEET.over = -1;
+    if (j >= 0 && j !== d.i) { [media[d.i], media[j]] = [media[j], media[d.i]]; if (P.ratio === 'Auto') rebuildTextures(); renderMedia(); scheduleThumbs(); } });
+  out.addEventListener('pointercancel', () => { SHEET.drag = null; SHEET.over = -1; });
+}
+// reduce cada diseño a su tamaño exacto (Lanczos) y compone la hoja a tamaño completo
+async function renderSheet(side) {
+  const [fw, fh] = FRAMES[S.frame], k = side / Math.max(fw, fh), w = Math.round(fw * k), h = Math.round(fh * k), pool = sheetPool(), B = sheetBoxes(cur.id, P, w, h, sheetTarget()), sharp = [];
+  for (let i = 0; i < pool.length; i++) { const { src } = pool[i], b = B[i], [sw, sh] = srcSize(src), z = Math.max(b.w / sw, b.h / sh), cw = Math.min(sw, b.w / z), ch = Math.min(sh, b.h / z);
+    sharp.push(await createImageBitmap(src, Math.round((sw - cw) / 2), Math.round((sh - ch) / 2), Math.round(cw), Math.round(ch), { resizeWidth: b.w, resizeHeight: b.h, resizeQuality: 'high' })); }
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const c = cv.getContext('2d'), fl = full; paintBg(c, w, h); full = true;
+  pool.forEach((p, i) => sheetPiece(c, sharp[i], B[i], P)); full = fl; sharp.forEach(b => b.close()); return cv;
+}
+const SHEET_X = 4096, SHEET_MAX = 4.9e6;   // X: hasta 4096 px de lado y 5 MB por foto
+async function exportSheet() {
+  if (!media.length) return alert('Sube primero tus diseños.'); if (exporting) return;
+  const btns = [$('#pngBtn'), $('#sheetBtn')], png = P.file === 'png'; exporting = true; btns.forEach(b => { b.disabled = true; b.textContent = 'Preparando…'; }); await new Promise(r => setTimeout(r, 30));
+  try {
+    const blobOf = (cv, type, q) => new Promise(r => cv.toBlob(r, type, q)); let cv = await renderSheet(png ? 6000 : SHEET_X), blob;
+    if (png) blob = await blobOf(cv, 'image/png');
+    else for (const side of [SHEET_X, 3200, 2400]) {   // la mejor calidad que quepa; solo si no cabe ni a calidad 80 se reduce el tamaño
+      if (side !== SHEET_X) cv = await renderSheet(side); for (const q of [.97, .95, .92, .89, .86, .83, .8]) { blob = await blobOf(cv, 'image/jpeg', q); if (blob.size <= SHEET_MAX) break; } if (blob.size <= SHEET_MAX) break; }
+    if (!blob) throw new Error('no hay memoria suficiente para este tamaño');
+    SHEET.last = { w: cv.width, h: cv.height, size: blob.size }; download(blob, `todos-los-disenos-${media.length}-${cv.width}x${cv.height}.${png ? 'png' : 'jpg'}`);
+    $('#sheetNote').textContent = `Guardada: ${cv.width} × ${cv.height} px · ${(blob.size / 1e6).toFixed(1).replace('.', ',')} MB`;
+  } catch (e) { console.error(e); alert('No se pudo exportar la imagen: ' + (e.message || e)); }
+  exporting = false; btns.forEach(b => b.disabled = false); sheetSync();
+}
+chips(E_, { label: 'Archivo', options: { x: 'JPG para X · menos de 5 MB', png: 'PNG · máxima calidad' }, get: () => P.file || 'x', set: v => { P.file = v; $('#sheetNote').textContent = ''; } }).classList.add('onlySheet');
+{ const b = document.createElement('button'); b.className = 'btn dark full onlySheet'; b.id = 'sheetBtn'; b.onclick = exportSheet; E_.append(b); const n = document.createElement('div'); n.className = 'note onlySheet'; n.id = 'sheetNote'; E_.append(n); }
+function sheetSync() {
+  const on = !!cur.sheet && S.mode === 'image'; document.querySelectorAll('.onlySheet').forEach(el => el.classList.toggle('hidden', !on)); document.querySelectorAll('.noSheet').forEach(el => el.classList.toggle('xhide', on));
+  document.querySelectorAll('.onlyGrid').forEach(el => el.classList.toggle('xhide', cur.id !== 'sheet')); document.querySelector('.hideMosaic').classList.toggle('hidden', on && cur.id === 'mosaic'); document.querySelectorAll('.onlyMosaic').forEach(el => el.classList.toggle('xhide', cur.id !== 'mosaic'));
+  $('#sheetBtn').textContent = 'Exportar imagen'; if (S.mode === 'image') $('#pngBtn').textContent = on ? 'Exportar imagen' : 'Exportar PNG';
+}
+syncs.push(sheetSync);
 
 /* ---------- media UI ---------- */
 const mediaBox = $('#media'); let dragId = null;
@@ -1921,7 +2061,7 @@ async function exportReel() {
 
 $('#ovlCancel').onclick = () => cancelExport = true;
 $('#expBtn').onclick = () => S.mode === 'reel' ? exportReel() : exportVideo();
-$('#pngBtn').onclick = () => { setFull(true); compose(mod(t, durS()) / durS()); out.toBlob(b => { download(b, fname('png')); setFull(false); }, 'image/png'); };
+$('#pngBtn').onclick = () => { if (S.mode === 'image' && cur.sheet) return exportSheet(); setFull(true); compose(mod(t, durS()) / durS()); out.toBlob(b => { download(b, fname('png')); setFull(false); }, 'image/png'); };
 
 /* ---------- arranque ---------- */
 rebuildTextures();
