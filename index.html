@@ -1348,9 +1348,11 @@ addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])];
 
 /* ---------- pestaña Reel: tus diseños cortados al ritmo de la música ----------
    Se analiza la canción, se detecta cada golpe y en cada golpe entra el diseño siguiente. */
-const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', anim: 'full', ap: {}, fx: 'cut', fxAmt: 1, fxOn: 'all', dest: 'ig', xfmt: 'mp4', mute: false, qs: { ig: 4 / 3, x: 2 / 3 }, ...(S.reel || {}) };
+const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', anim: 'full', ap: {}, loops: { ig: false, x: true }, fx: 'cut', fxAmt: 1, fxOn: 'all', dest: 'ig', xfmt: 'mp4', mute: false, qs: { ig: 4 / 3, x: 2 / 3 }, ...(S.reel || {}) };
 const R = { buf: null, name: '', hits: [], start: 0, len: 6, add: [], del: [], over: {}, segs: [], peaks: null };
 const isGif = () => REEL.dest === 'x' && REEL.xfmt === 'gif';
+// bucle perfecto: los tramos forman un círculo, así que el primero también entra desde el último
+const looping = () => !!REEL.loops[REEL.dest] && R.segs.length > 1;
 const durS = () => S.mode === 'reel' ? R.len : S.dur;
 
 // detector de golpes: compara el espectro de cada instante con el de 20 ms antes y se queda con los saltos bruscos
@@ -1398,6 +1400,7 @@ function reelMatch() {
 }
 const reelCrops = () => { const [w, h] = FRAMES[S.frame]; return !animNow().card && REEL.fit === 'cover' && media.some(m => Math.abs(w / h / m.nat - 1) > .015); };
 function reelBuild() {
+  const was = R.len; R.len = R.want ?? R.len;
   reelMatch(); fit();
   let cuts = [];
   if (R.buf) {
@@ -1411,11 +1414,17 @@ function reelBuild() {
   } else for (let t = .4; t < R.len; t += .4) cuts.push({ raw: t, s: 1 });
   const list = cuts.map(c => ({ ...c, t: c.raw + REEL.off - R.start })).filter(c => c.t > .04 && c.t < R.len - .03).sort((a, b) => a.t - b.t);
   const lim = list.map(c => c.s).sort((a, b) => b - a)[Math.floor(list.length / 3)] || 0; list.forEach(c => c.strong = c.s >= lim);   // golpes fuertes: el tercio con más pegada (y los puestos a mano)
+  // en bucle, el vídeo acaba justo en un golpe: si el último tramo queda cojo, se termina en el corte anterior y el ritmo no se rompe al volver a empezar
+  if (REEL.loops[REEL.dest] && R.buf && list.length > 2) { const d = list.map((c, i) => c.t - (i ? list[i - 1].t : 0)).sort((x, y) => x - y), med = d[d.length >> 1], z = list[list.length - 1].t; if (Math.abs(R.len - z - med) > med * .1 && z > R.len * .5) { R.len = z; list.pop(); } }
   R.segs = [{ raw: -1, t: 0 }, ...list]; R.segs.forEach((s, i) => s.end = i + 1 < R.segs.length ? R.segs[i + 1].t : R.len);
+  if (R.len !== was && asrc) reelAudio();
   drawWave(); reelInfo();
 }
 const segAt = time => { let a = 0, b = R.segs.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (R.segs[m].t <= time) a = m; else b = m - 1; } return a; };
-const segMedia = k => { if (!media.length) return null; const o = R.over[Math.round(R.segs[k].raw * 1000)]; return (o && media.find(m => m.id === o)) || media[reelOrder(k, media.length)]; };
+const segMedia = k => { if (!media.length) return null; const pick = j => { const o = R.over[Math.round(R.segs[j].raw * 1000)]; return (o && media.find(m => m.id === o)) || null; }, n = media.length, own = pick(k), auto = j => pick(j) || media[reelOrder(j, n)], m = own || media[reelOrder(k, n)];
+  // en bucle, si el último diseño coincide con el primero no se vería el cambio: se pone otro
+  if (!own && n > 2 && k > 1 && k === R.segs.length - 1 && looping() && m === auto(0)) return media.find((q, i) => i > 0 && q !== m && q !== auto(k - 1) && i >= (reelOrder(k, n) + 2) % n) || media.find(q => q !== m && q !== auto(k - 1)) || m;
+  return m; };
 
 /* --- imagen de cada diseño ya reducida al tamaño del vídeo (Lanczos): más nítida y sin tirones --- */
 const srcSize = s => [s.videoWidth || s.naturalWidth || s.width, s.videoHeight || s.naturalHeight || s.height];
@@ -1477,13 +1486,16 @@ const MIX = Object.keys(FX);
 const fxOf = k => { if (REEL.fx !== 'mix') return FX[REEL.fx]; const n = MIX.length; return FX[MIX[(Math.floor(k / n) * 3 + k * 3 + REEL.seed) % n]]; };
 // segundos que dura el efecto del tramo k (0 = corte seco); siempre acaba antes del corte siguiente
 function fxSpan(k) {
-  const s = R.segs[k], fx = fxOf(k), len = s.end - s.t; if (!fx || !k || (REEL.fxOn === 'strong' && !s.strong)) return 0;
+  const s = R.segs[k], fx = fxOf(k), len = s.end - s.t; if (!fx || (!k && !looping()) || (REEL.fxOn === 'strong' && !s.strong)) return 0;
   return fx.hold ? Math.min(fx.hold, len * .5) : Math.min(fx.time || .32, len * .8);
 }
 /* --- animaciones 2D del Reel ---
    draw(c, w, h, o) pinta el tramo k. o = { k, dt, len, p (0 → 1, frena al llegar), q (0 → 1, lineal), size, gap, r (proporción del diseño), page(k), img(k), lib(i), card(…) }.
    Todas terminan quietas antes del corte siguiente (salvo las `live`), así el diseño se ve nítido y el GIF pesa poco.
    card: true = usa el diseño entero dentro de una composición; si no, trabaja a pantalla completa. */
+// reparto de tramos en huecos (celdas, franjas, posiciones). N = tramos del bucle, 0 si no hay bucle.
+// En bucle el reparto también da la vuelta: lo que hay en cada hueco al final es lo que había justo antes de empezar.
+const slotCtx = N => { const id = j => N ? mod(j, N) : j, slot = (j, K) => { const i = id(j); return N > K && K > 2 && N % K === 1 && i === N - 1 ? K >> 1 : mod(i, K); }; return { N, id, slot, latest(s, K, k) { if (!N) return k - mod(k - s, K); for (let m = k; m > k - N; m--) if (slot(m, K) === s) return m; return null; } }; };
 const lerp = (a, b, x) => a + (b - a) * x;
 const outBack = x => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
 const scaled = (c, w, h, z, fn, fx = .5, fy = .5) => { c.save(); c.translate(w * fx, h * fy); c.scale(z, z); c.translate(-w * fx, -h * fy); fn(); c.restore(); };
@@ -1493,10 +1505,10 @@ function cellsAnim(shape, dirs) {
     const [cols, rows] = shape(w, h), N = cols * rows, g = o.gap * Math.min(w, h) * .1, tw = w * o.size, th = h * o.size, cw = (tw - g * (cols - 1)) / cols, ch = (th - g * (rows - 1)) / rows, x0 = (w - tw) / 2, y0 = (h - th) / 2;
     const st = [3, 5, 7, 11].find(q => N > 3 && gcd(q, N) === 1) || 1, inv = N > 3 ? modInv(st, N) : 1;
     for (let j = 0; j < N; j++) {
-      const m = o.k - mod(o.k - j * inv, N), x = x0 + (j % cols) * (cw + g), y = y0 + Math.floor(j / cols) * (ch + g), flush = o.size === 1 && !g ? 0 : ED.rad(cw, ch), [dx, dy] = dirs[j % dirs.length];
+      const sl = mod(j * inv, N), m = o.latest(sl, N, o.k), x = x0 + (j % cols) * (cw + g), y = y0 + Math.floor(j / cols) * (ch + g), flush = o.size === 1 && !g ? 0 : ED.rad(cw, ch), [dx, dy] = dirs[j % dirs.length];
       if (!g) { c.save(); c.beginPath(); c.rect(Math.round(x), Math.round(y), Math.round(x + cw) - Math.round(x), Math.round(y + ch) - Math.round(y)); c.clip(); }
-      if (m === o.k && o.p < 1) { const e = 1 - o.p; c.save(); ED.rr(c, x, y, cw, ch, flush); c.clip(); ED.cover(c, o.img(m - N), x - dx * cw * o.p, y - dy * ch * o.p, cw + .5, ch + .5, 0, 0); ED.cover(c, o.img(m), x + dx * cw * e, y + dy * ch * e, cw + .5, ch + .5, 0, 0); c.restore(); }
-      else ED.cover(c, o.img(m), x, y, cw + (g ? 0 : .5), ch + (g ? 0 : .5), 0, flush);
+      if (m === o.k && o.p < 1) { const e = 1 - o.p, b = o.latest(sl, N, o.k - 1); c.save(); ED.rr(c, x, y, cw, ch, flush); c.clip(); ED.cover(c, b === null ? o.lib(j) : o.img(b), x - dx * cw * o.p, y - dy * ch * o.p, cw + .5, ch + .5, 0, 0); ED.cover(c, o.img(m), x + dx * cw * e, y + dy * ch * e, cw + .5, ch + .5, 0, 0); c.restore(); }
+      else ED.cover(c, m === null ? o.lib(j) : o.img(m), x, y, cw + (g ? 0 : .5), ch + (g ? 0 : .5), 0, flush);
       if (!g) c.restore();
     }
   };
@@ -1522,8 +1534,8 @@ const RANIM = {
   drift: { name: 'Zoom lento', live: true, draw(c, w, h, o) { const a = clamp(o.dt / o.len, 0, 1), z = mod(o.k, 2) ? 1.12 - .12 * a : 1 + .12 * a; scaled(c, w, h, z, () => o.page(o.k)); } },
 
   pile: { name: 'Pila', card: true, d: { size: .68 }, draw(c, w, h, o) {   // copias que caen una encima de otra
-    for (let j = Math.max(o.k - 7, 0); j <= o.k; j++) { const last = j === o.k, z = last ? 1.5 - .5 * o.p : 1, a = j ? 1 : 0;
-      o.card(j, w / 2 + a * (hash(j * 5.1) - .5) * w * .2, h / 2 + a * (hash(j * 9.7) - .5) * h * .13, o.cw * z, a * (hash(j * 3.3) - .5) * 15 * DEG + (last ? (1 - o.p) * .12 : 0), last ? clamp(o.q * 4, 0, 1) : 1); } } },
+    for (let i = o.N ? o.k - 8 : Math.max(o.k - 8, 0); i <= o.k; i++) { const j = o.id(i), last = i === o.k, z = last ? 1.5 - .5 * o.p : 1, a = j ? 1 : 0;
+      o.card(j, w / 2 + a * (hash(j * 5.1) - .5) * w * .2, h / 2 + a * (hash(j * 9.7) - .5) * h * .13, o.cw * z, a * (hash(j * 3.3) - .5) * 15 * DEG + (last ? (1 - o.p) * .12 : 0), last ? clamp(o.q * 4, 0, 1) : i === o.k - 8 ? 1 - o.p : 1); } } },
   strip: { name: 'Tira', card: true, d: { size: .7, gap: .06 }, draw(c, w, h, o) {
     const pos = o.k - 1 + o.p, ch = o.cw / o.r, st = ch * (1 + o.gap), v = Math.ceil(h / st / 2) + 1; for (let j = o.k - v; j <= o.k + v; j++) o.card(j, w / 2, h / 2 + (j - pos) * st, o.cw); } },
   slide: { name: 'Carrusel', card: true, d: { size: .7, gap: .08 }, draw(c, w, h, o) {
@@ -1534,7 +1546,9 @@ const RANIM = {
     for (let i = 5; i >= 0; i--) { const x = i - 1 + o.p, z = i ? Math.pow(1.34, x) : o.p; if (z > .01) o.card(o.k - i, w / 2, h / 2, o.cw * z); } } },
   collage: { name: 'Collage', card: true, d: { size: 1 }, draw(c, w, h, o) {
     const P0 = [[.5, .5, .62], [.25, .25, .42], [.76, .7, .46], [.74, .24, .36], [.27, .74, .44], [.5, .46, .5]], N = P0.length;
-    for (let j = o.k - N + 1; j <= o.k; j++) { const [x, y, s] = P0[mod(j, N)], cw = Math.min(w, h * o.r) * s * o.size, last = j === o.k && o.p < 1, X = w * x, Y = h * y, ch = cw / o.r;
+    const seq = o.N ? [...Array(N).keys()].map(q => o.latest(q, N, o.k)).filter(m => m !== null).sort((a, b) => a - b) : [...Array(N).keys()].map(q => o.k - N + 1 + q);
+    if (o.p < 1) { const u = o.latest(o.slot(o.k, N), N, o.k - 1); if (u !== null) { seq.push(u); seq.sort((a, b) => a - b); } }   // el que se va a tapar sigue debajo
+    for (const j of seq) { const [x, y, s] = P0[o.slot(j, N)], cw = Math.min(w, h * o.r) * s * o.size, last = j === o.k && o.p < 1, X = w * x, Y = h * y, ch = cw / o.r;
       if (!last) { o.card(j, X, Y, cw); continue; } c.save(); c.beginPath(); c.rect(X - cw / 2, Y + ch / 2 - ch * o.p, cw, ch * o.p); c.clip(); o.card(j, X, Y + ch * .15 * (1 - o.p), cw, 0, 1, true); c.restore(); } } },
 
   halves: { name: 'Mitades', card: true, d: { size: 1, gap: 0 }, draw: cellsAnim((w, h) => [2, 1], [[0, 1], [0, -1]]) },
@@ -1547,10 +1561,10 @@ const RANIM = {
     const [x, y] = at(act), z = lerp(1, Math.min(2.1, w * .72 / cw), o.p), W = cw * z, H = W / o.r; o.card(o.k, clamp(x, W / 2 + w * .03, w - W / 2 - w * .03), clamp(y, H / 2 + h * .03, h - H / 2 - h * .03), W); } },
   columns: { name: 'Columnas', card: true, d: { size: 1, gap: .15 }, draw(c, w, h, o) {   // tres columnas que avanzan un paso en cada golpe, en sentidos contrarios
     const C = w > h * 1.2 ? 5 : 3, g = o.gap * Math.min(w, h) * .1, cw = (w * o.size - g * (C - 1)) / C, ch = cw / o.r, st = ch + g, x0 = (w - w * o.size) / 2, v = Math.ceil(h / st / 2) + 1, pos = o.k - 1 + o.p;
-    for (let i = 0; i < C; i++) { const dir = i % 2 ? -1 : 1, s = pos * dir, b = Math.round(s); for (let j = b - v; j <= b + v; j++) o.card(null, x0 + i * (cw + g) + cw / 2, h / 2 + (j - s) * st, cw, 0, 1, false, o.lib(j * dir + i * 3)); } } },
+    for (let i = 0; i < C; i++) { const dir = i % 2 ? -1 : 1, s = pos * dir, b = Math.round(s); for (let j = b - v; j <= b + v; j++) o.card(null, x0 + i * (cw + g) + cw / 2, h / 2 + (j - s) * st, cw, 0, 1, false, o.N ? o.img(j * dir + i * 3) : o.lib(j * dir + i * 3)); } } },
   accordion: { name: 'Acordeón', card: true, d: { size: 1, gap: .06 }, draw(c, w, h, o) {
-    const K = 5, g = o.gap * Math.min(w, h) * .1, H = h * o.size, tw = w * o.size, big = 9, free = tw - g * (K - 1), fw = free * big / (big + K - 1), wt = [...Array(K).keys()].map(j => j === mod(o.k, K) ? lerp(1, big, o.p) : j === mod(o.k - 1, K) ? lerp(big, 1, o.p) : 1), sum = wt.reduce((a, b) => a + b, 0); let x = (w - tw) / 2;
-    wt.forEach((q, j) => { const sw = free * q / sum, y = (h - H) / 2, R0 = ED.rad(sw, H); c.save(); ED.rr(c, x, y, sw, H, R0); c.clip(); ED.cover(c, o.img(o.k - mod(o.k - j, K)), x + sw / 2 - fw / 2, y, fw, H, 0, 0); c.restore(); x += sw + g; }); } },
+    const K = 5, g = o.gap * Math.min(w, h) * .1, H = h * o.size, tw = w * o.size, big = 9, free = tw - g * (K - 1), fw = free * big / (big + K - 1), A = o.slot(o.k, K), Z = o.slot(o.k - 1, K), wt = [...Array(K).keys()].map(j => j === A ? (A === Z ? big : lerp(1, big, o.p)) : j === Z ? lerp(big, 1, o.p) : 1), sum = wt.reduce((a, b) => a + b, 0); let x = (w - tw) / 2;
+    wt.forEach((q, j) => { const sw = free * q / sum, y = (h - H) / 2, R0 = ED.rad(sw, H); c.save(); ED.rr(c, x, y, sw, H, R0); c.clip(); const m = o.latest(j, K, o.k); ED.cover(c, m === null ? o.lib(j) : o.img(m), x + sw / 2 - fw / 2, y, fw, H, 0, 0); c.restore(); x += sw + g; }); } },
 };
 const RA_CATS = [['Pantalla completa', ['full', 'sweep', 'slats', 'iris', 'tiles', 'detail', 'drift', 'mixPage']], ['Tarjetas', ['pile', 'strip', 'slide', 'fan', 'frames', 'collage']], ['Rejillas', ['halves', 'thirds', 'grid', 'pick', 'columns', 'accordion']]];
 const PAGE_MIX = ['sweep', 'iris', 'tiles', 'slats', 'detail'];
@@ -1559,11 +1573,11 @@ const animNow = () => RANIM[REEL.anim] || RANIM.full;
 const animOf = k => REEL.anim === 'mixPage' ? RANIM[PAGE_MIX[mod(k, PAGE_MIX.length)]] : animNow();
 const animP = (a = animNow()) => ({ size: 1, gap: 0, mv: .36, ...a.d, ...(REEL.ap[REEL.anim] || {}) });
 // segundos que tarda en colocarse el tramo k
-const animSpan = k => { const a = animOf(k), s = R.segs[k]; return !k || a === RANIM.full || a.live || a.steps ? 0 : Math.min(animP(a).mv, (s.end - s.t) * .85); };
+const animSpan = k => { const a = animOf(k), s = R.segs[k]; return (!k && !looping()) || a === RANIM.full || a.live || a.steps ? 0 : Math.min(animP(a).mv, (s.end - s.t) * .85); };
 // ¿se ve algún vídeo en este tramo? (las composiciones enseñan varios diseños a la vez)
-const animVideo = k => animNow().card ? media.some(m => m.kind === 'video') : [k, animSpan(k) ? k - 1 : k].some(j => j >= 0 && segMedia(j) && segMedia(j).kind === 'video');
+const animVideo = k => animNow().card ? media.some(m => m.kind === 'video') : [k, animSpan(k) ? k - 1 : k].some(j => { const m = j >= 0 || looping() ? reelAt(j) : null; return m && m.kind === 'video'; });
 // diseño del tramo k, también antes del primero y después del último
-const reelAt = k => k >= 0 && k < R.segs.length ? segMedia(k) : media.length ? media[k < 0 ? mod(k, media.length) : reelOrder(k, media.length)] : null;
+const reelAt = k => looping() ? segMedia(mod(k, R.segs.length)) : k >= 0 && k < R.segs.length ? segMedia(k) : media.length ? media[k < 0 ? mod(k, media.length) : reelOrder(k, media.length)] : null;
 function animFrame(c, w, h, a, o) {
   const pr = animP(a), r = o.r, cw = Math.min(w, h * r) * pr.size;
   a.draw(c, w, h, { ...o, ...pr, r, cw,
@@ -1571,7 +1585,7 @@ function animFrame(c, w, h, a, o) {
       if (S.shadow > 0 && !flat) { const s = Math.min(W, H); c.save(); c.shadowColor = `rgba(0,0,0,${.45 * S.shadow})`; c.shadowBlur = s * .09; c.shadowOffsetY = s * .03; c.fillStyle = '#000'; ED.rr(c, -W / 2 + 1, -H / 2 + 1, W - 2, H - 2, R0); c.fill(); c.restore(); }
       ED.cover(c, src, -W / 2, -H / 2, W, H, 0, R0); c.restore(); } });
 }
-const animTime = (a, k, dt, len, mv) => { const T = !k || a === RANIM.full || a.live || a.steps ? 0 : Math.min(mv, len * .85), q = T ? clamp(dt / T, 0, 1) : 1; return { k, dt, len, q, p: 1 - Math.pow(1 - q, 4), still: !k }; };
+const animTime = (a, k, dt, len, mv, first = !k) => { const T = first || a === RANIM.full || a.live || a.steps ? 0 : Math.min(mv, len * .85), q = T ? clamp(dt / T, 0, 1) : 1; return { k, dt, len, q, p: 1 - Math.pow(1 - q, 4), still: first }; };
 // imagen de un diseño entero para las composiciones (ya reducida, si está lista)
 function cardSrc(m, k, w, h) {
   if (!m) { const p = placeholders[mod(k, placeholders.length || 1)]; return p && p.cv; }
@@ -1580,7 +1594,7 @@ function cardSrc(m, k, w, h) {
 function paintSeg(c, w, h, k, dt, len) {   // fotograma completo del tramo k, sin el efecto de golpe
   const a = animOf(k), n = media.length || placeholders.length; if (a === RANIM.full) return paintDesign(c, w, h, k);
   paintBg(c, w, h); c.save();
-  animFrame(c, w, h, a, { ...animTime(a, k, dt, len, animP(a).mv), n, r: media[0] ? media[0].nat || .8 : .8, page: j => paintDesign(c, w, h, j), img: j => cardSrc(reelAt(j), j, w, h), lib: i => cardSrc(media[mod(i, n)], i, w, h), index: j => { const m = reelAt(j); return m ? media.indexOf(m) : mod(j, n); } });
+  animFrame(c, w, h, a, { ...animTime(a, k, dt, len, animP(a).mv, !k && !looping()), ...slotCtx(looping() ? R.segs.length : 0), n, r: media[0] ? media[0].nat || .8 : .8, page: j => paintDesign(c, w, h, j), img: j => cardSrc(reelAt(j), j, w, h), lib: i => cardSrc(media[mod(i, n)], i, w, h), index: j => { const m = reelAt(j); return m ? media.indexOf(m) : mod(j, n); } });
   c.restore();
 }
 function composeReel(time) {
@@ -1589,7 +1603,7 @@ function composeReel(time) {
   ctx.save();
   if (e < .004) paintSeg(ctx, w, h, k, dt, len);
   else { const [L, g] = layer('cur', w, h); paintSeg(g, w, h, k, dt, len);
-    fx.draw(ctx, L, w, h, e, REEL.fxAmt, { k, dt, len, prev() { if (!k) return null; const [p, q] = layer('prev', w, h), b = R.segs[k - 1]; paintSeg(q, w, h, k - 1, b.end - b.t, b.end - b.t); return p; } }); }
+    fx.draw(ctx, L, w, h, e, REEL.fxAmt, { k, dt, len, prev() { const j = k ? k - 1 : looping() ? R.segs.length - 1 : -1; if (j < 0) return null; const [p, q] = layer('prev', w, h), b = R.segs[j]; paintSeg(q, w, h, j, b.end - b.t, b.end - b.t); return p; } }); }
   ctx.restore();
 }
 
@@ -1608,7 +1622,7 @@ async function loadMusic(file) {
   try {
     actx = actx || new AudioContext({ latencyHint: 'interactive' });
     const buf = await actx.decodeAudioData(await file.arrayBuffer()), dur = buf.duration;
-    audioStop(); Object.assign(R, { buf, name: file.name, hits: findHits(buf), start: 0, len: Math.floor((dur > 60 ? 30 : dur) * 100) / 100, add: [], del: [], over: {} });
+    audioStop(); Object.assign(R, { buf, name: file.name, hits: findHits(buf), start: 0, len: Math.floor((dur > 60 ? 30 : dur) * 100) / 100, want: Math.floor((dur > 60 ? 30 : dur) * 100) / 100, add: [], del: [], over: {} });
     R.peaks = new Float32Array(Math.ceil(dur * 200)); const st = buf.sampleRate / 200;
     for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) { const k = Math.floor(i / st), a = Math.abs(d[i]); if (a > R.peaks[k]) R.peaks[k] = a; } }
     startCtl.querySelector('input').max = Math.max(0, dur - 1); lenCtl.querySelector('input').max = Math.min(90, Math.floor(dur * 100) / 100);
@@ -1667,8 +1681,8 @@ $('#musicDrop').onclick = $('#musicChange').onclick = () => $('#musicFile').clic
 $('#musicFile').onchange = e => { loadMusic(e.target.files[0]); e.target.value = ''; };
 $('#musicDrop').addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); dragDepth = 0; $('#dropAll').classList.remove('on'); loadMusic(e.dataTransfer.files[0]); });
 const secs = v => (+v).toFixed(1).replace('.', ',') + ' s', recut = () => reelBuild(), rewind = () => { t = 0; reelBuild(); reelAudio(); };
-const startCtl = slider(RM, { label: 'Empieza en', min: 0, max: 60, step: .05, get: () => R.start, set: v => { R.start = v; if (R.buf) R.len = Math.min(R.len, R.buf.duration - v); lenCtl.querySelector('input').value = R.len; rewind(); }, fmt: secs });
-const lenCtl = slider(RM, { label: 'Duración', min: 1, max: 60, step: .01, get: () => R.len, set: v => { R.len = R.buf ? Math.min(v, R.buf.duration - R.start) : v; rewind(); }, fmt: secs });
+const startCtl = slider(RM, { label: 'Empieza en', min: 0, max: 60, step: .05, get: () => R.start, set: v => { R.start = v; if (R.buf) R.want = R.len = Math.min(R.want ?? R.len, R.buf.duration - v); lenCtl.querySelector('input').value = R.len; rewind(); }, fmt: secs });
+const lenCtl = slider(RM, { label: 'Duración', min: 1, max: 60, step: .01, get: () => R.want ?? R.len, set: v => { R.want = R.len = R.buf ? Math.min(v, R.buf.duration - R.start) : v; rewind(); }, fmt: secs });
 slider(RC, { label: 'Cantidad de cortes', min: 0, max: 1, step: .01, get: () => REEL.sens, set: v => { REEL.sens = v; recut(); }, fmt: pct });
 slider(RC, { label: 'Tiempo mínimo', min: .06, max: 1, step: .01, get: () => REEL.gap, set: v => { REEL.gap = v; recut(); }, fmt: v => v.toFixed(2).replace('.', ',') + ' s' });
 slider(RC, { label: 'Ajuste fino', min: -.15, max: .15, step: .005, get: () => REEL.off, set: v => { REEL.off = v; recut(); }, fmt: v => (v > 0 ? '+' : '') + Math.round(v * 1000) + ' ms' });
@@ -1708,16 +1722,17 @@ function drawMinis(now) {   // ~15 por segundo y solo las que se ven
   const time = now / 1000, k = 1 + Math.floor(time / L), dt = time % L, thumb = i => { const m = media[mod(i, n)]; if (!m) return placeholders[mod(i, n)].cv; if (!m.mini) { const [sw, sh] = srcSize(m.el); if (!sw) return m.el; const c = document.createElement('canvas'); c.height = 220; c.width = Math.round(220 * sw / sh); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(m.el, 0, 0, c.width, 220); if (m.kind === 'video') return c; m.mini = c; } return m.mini; };
   raMini.forEach(({ id, cv }) => { const b = cv.getBoundingClientRect(); if (b.bottom < box.top || b.top > box.bottom) return;
     const c = cv.getContext('2d'), w = cv.width, h = cv.height, a = id === 'mixPage' ? RANIM[PAGE_MIX[mod(k, PAGE_MIX.length)]] : RANIM[id], keep = REEL.anim; REEL.anim = id;
-    c.save(); paintBg(c, w, h); animFrame(c, w, h, a, { ...animTime(a, k, dt, L, animP(a).mv), n, r: media[0] ? media[0].nat || .8 : .8, page: j => ED.cover(c, thumb(j), 0, 0, w, h, 0, 0), img: thumb, lib: thumb, index: j => mod(j, n) }); c.restore(); REEL.anim = keep; });
+    c.save(); paintBg(c, w, h); animFrame(c, w, h, a, { ...animTime(a, k, dt, L, animP(a).mv), ...slotCtx(0), n, r: media[0] ? media[0].nat || .8 : .8, page: j => ED.cover(c, thumb(j), 0, 0, w, h, 0, 0), img: thumb, lib: thumb, index: j => mod(j, n) }); c.restore(); REEL.anim = keep; });
 }
 // en verde, lo recomendado para Instagram: 2K (lo aconseja Meta) y 30 fps (con cortes secos no hay movimiento que ganar a 60)
 // dos destinos, cada uno con su resolución. En verde, lo recomendado para cada uno
 const recommend = (wrap, label) => { wrap.querySelectorAll('.chip').forEach(b => { if (b.textContent.startsWith(label)) { b.classList.add('rec'); b.title = 'Recomendado'; } }); return wrap; };
 const setQ = v => { S.q = v; REEL.qs[REEL.dest] = v; fit(); };
 { const tabs = document.createElement('div'); tabs.className = 'seg'; tabs.innerHTML = '<button data-d="ig">Instagram</button><button data-d="x">X (Twitter)</button>'; RX.append(tabs);
-  tabs.querySelectorAll('button').forEach(b => b.onclick = () => { REEL.dest = b.dataset.d; S.q = REEL.qs[REEL.dest]; fit(); syncs.forEach(s => s()); save(); });
+  tabs.querySelectorAll('button').forEach(b => b.onclick = () => { REEL.dest = b.dataset.d; S.q = REEL.qs[REEL.dest]; fit(); reelBuild(); syncs.forEach(s => s()); save(); });
   const l = document.createElement('div'); l.className = 'legend'; l.style.marginTop = '10px'; l.innerHTML = '<i></i><span></span>'; RX.append(l);
   // Instagram: 2K (lo aconseja Meta). X: sin Premium reduce los vídeos a 720p, así que se le da ya ese tamaño y solo comprime una vez
+  const lp = chips(RX, { label: 'Bucle: termina como empieza', options: [[true, 'Sí'], [false, 'No']], get: () => !!REEL.loops[REEL.dest], set: v => { REEL.loops[REEL.dest] = v; t = 0; reelBuild(); reelAudio(); } });
   const fmt = chips(RX, { label: 'Archivo', options: { mp4: 'Vídeo MP4', gif: 'GIF' }, get: () => REEL.xfmt, set: v => { REEL.xfmt = v; sync(); fit(); } }); recommend(fmt, 'Vídeo');
   const qi = recommend(chips(RX, { label: 'Resolución', options: [[1, 'Full HD'], [4 / 3, '2K']], get: () => S.q, set: setQ }), '2K');
   const qx = recommend(chips(RX, { label: 'Resolución', options: [[2 / 3, '720p · sin Premium'], [1, 'Full HD · Premium']], get: () => S.q, set: setQ }), '720p');
@@ -1988,9 +2003,10 @@ function gifTimes(step) {
     if (an.live || animVideo(k)) for (let c = step; c < len - 1; c += step) marks.add(c);
     else { for (let c = step; c < span - 1; c += step) marks.add(c); if (span && span < len - 1) marks.add(span); }
     if (fx && fx.hold && fs && fs < len - 1) marks.add(fs);
-    if (an.steps && k) an.steps.forEach(q => marks.add(Math.ceil(q * len)));
+    if (an.steps && (k || looping())) an.steps.forEach(q => marks.add(Math.ceil(q * len)));
     const at = [...marks].filter(c => !c || c < len - 1).sort((x, y) => x - y);
     at.forEach((c, i) => list.push({ k, t: s.t + c / 100, cs: Math.max(2, (i + 1 < at.length ? at[i + 1] : len) - c), last: i + 1 === at.length })); });
+  if (looping()) { const i = list.findIndex(f => f.k === 0 && f.last); if (i > 0 && !animNow().live && !animVideo(0)) list.push(...list.splice(0, i)); }
   return list;
 }
 const GIF_MAX = 15e6, GIF_FRAMES = 350, GIF_PIXELS = 300e6;   // límites de X (docs.x.com): 15 MB, 1280 × 1080, 350 fotogramas, 300 Mpx en total

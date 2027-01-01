@@ -23,6 +23,7 @@ Arrastra tus diseños, elige una plantilla, ajusta y exporta. Todo funciona en e
 
 - Sube una canción y tus diseños: detecta los golpes y cambia de diseño en cada uno. Cortes editables en la línea de tiempo.
 - 20 opciones de animación 2D: pantalla completa (Directo, Barrido, Persiana, Apertura, Mosaico, Detalle, Zoom lento, Mezcla), tarjetas (Pila, Tira, Carrusel, Abanico, Marcos, Collage) y rejillas (Mitades, Franjas, Rejilla, Selección, Columnas, Acordeón). Se combinan con los efectos de golpe.
+- **Bucle: termina como empieza:** el último diseño enlaza con el primero con la misma animación y el vídeo acaba en un golpe. Activado por defecto para X.
 
 **Modo Imagen** (exporta PNG o JPG)
 

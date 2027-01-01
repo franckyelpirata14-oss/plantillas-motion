@@ -1,6 +1,6 @@
 // Service worker: permite usar Motion Studio sin conexión una vez abierto.
 // Sube VERSION cuando cambies la app para que los usuarios reciban la nueva.
-const VERSION = 'motion-studio-v4';
+const VERSION = 'motion-studio-v5';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
