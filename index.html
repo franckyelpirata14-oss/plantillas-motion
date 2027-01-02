@@ -142,9 +142,9 @@ input[type=text]:focus{border-color:#bbb}
     <div class="ttl">Plantillas</div>
     <div class="tpls" id="tpls"></div>
     <div class="reel hidden" data-mode="reel">
-      <div class="sec" id="reelMusic"><div class="ttl">1 · Música (opcional)</div>
-        <div class="drop" id="musicDrop"><b>Sube tu canción</b>MP3, WAV… o un vídeo para usar su audio. Para un GIF no hace falta</div>
-        <div id="musicRow" class="hidden"><span id="musicName"></span><button class="link" id="musicChange">Cambiar</button><button class="link" id="musicOff" title="Quita la canción y conserva los cortes">Quitar</button></div>
+      <div class="sec" id="reelMusic"><div class="ttl">1 · Música</div>
+        <div class="drop" id="musicDrop"><b>Sube tu canción</b>MP3, WAV… o un vídeo para usar su audio</div>
+        <div id="musicRow" class="hidden"><span id="musicName"></span><button class="link" id="musicChange">Cambiar</button></div>
         <input type="file" id="musicFile" accept="audio/*,video/*" hidden></div>
       <div class="sec" id="reelCuts"><div class="ttl">2 · Cortes</div></div>
       <div class="sec ra" id="reelAnim"><div class="ttl">3 · Animación 2D</div></div>
@@ -1349,8 +1349,9 @@ addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])];
 
 /* ---------- pestaña Reel: tus diseños cortados al ritmo de la música ----------
    Se analiza la canción, se detecta cada golpe y en cada golpe entra el diseño siguiente. */
-const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', anim: 'full', n: 15, ap: {}, loops: { ig: false, x: true }, fx: 'cut', fxAmt: 1, fxOn: 'all', dest: 'ig', xfmt: 'mp4', mute: false, qs: { ig: 4 / 3, x: 2 / 3 }, ...(S.reel || {}) };
+const REEL = S.reel = { frame: '4:5', q: 4 / 3, fps: 30, sens: .75, gap: .12, off: 0, order: 'order', seed: 1, fit: 'cover', anim: 'full', n: 15, song: true, ap: {}, loops: { ig: false, x: true }, fx: 'cut', fxAmt: 1, fxOn: 'all', dest: 'ig', xfmt: 'mp4', mute: false, qs: { ig: 4 / 3, x: 2 / 3 }, ...(S.reel || {}) };
 const R = { buf: null, name: '', hits: [], start: 0, len: 6, add: [], del: [], over: {}, segs: [], peaks: null };
+const silent = () => REEL.mute || !REEL.song;   // vídeo sin pista de audio
 const isGif = () => REEL.dest === 'x' && REEL.xfmt === 'gif';
 // bucle perfecto: los tramos forman un círculo, así que el primero también entra desde el último
 const looping = () => !!REEL.loops[REEL.dest] && R.segs.length > 1;
@@ -1412,7 +1413,8 @@ function reelBuild() {
       const p = auto[auto.length - 1]; if (!p || h.t - p.t >= gap) auto.push(h); else if (h.s > p.s * 1.6) auto[auto.length - 1] = h;
     }
     cuts = [...R.add.map(t => ({ raw: t, s: 9 })), ...auto.map(h => ({ raw: h.t, s: h.s }))];
-  } else { if (!R.free) R.free = [...Array(Math.max(0, REEL.n - 1)).keys()].map(i => ({ id: 'c' + (i + 1), f: (i + 1) / REEL.n })); cuts = R.free.map(c => ({ raw: c.f * R.len, s: 1, key: c.id, man: c.man })); }
+  } else if (REEL.song) { for (let t = .4; t < R.len; t += .4) cuts.push({ raw: t, s: 1 }); }
+  else { if (!R.free) R.free = [...Array(Math.max(0, REEL.n - 1)).keys()].map(i => ({ id: 'c' + (i + 1), f: (i + 1) / REEL.n })); cuts = R.free.map(c => ({ raw: c.f * R.len, s: 1, key: c.id, man: c.man })); }
   const list = cuts.map(c => ({ key: Math.round(c.raw * 1000), ...c, t: R.buf ? c.raw + REEL.off - R.start : c.raw })).filter(c => c.t > .04 && c.t < R.len - .03).sort((a, b) => a.t - b.t);
   const lim = list.map(c => c.s).sort((a, b) => b - a)[Math.floor(list.length / 3)] || 0; list.forEach(c => c.strong = c.s >= lim);   // golpes fuertes: el tercio con más pegada (y los puestos a mano)
   // en bucle, el vídeo acaba justo en un golpe: si el último tramo queda cojo, se termina en el corte anterior y el ritmo no se rompe al volver a empezar
@@ -1619,7 +1621,7 @@ function reelAudio() {
 }
 const reelClock = () => asrc ? Math.max(0, actx.currentTime - at0 - (actx.outputLatency || 0)) : null;
 async function loadMusic(file) {
-  if (!file) return; const name = $('#musicName'); name.textContent = 'Analizando la música…';
+  if (!file) return; songMode(true); const name = $('#musicName'); name.textContent = 'Analizando la música…';
   try {
     actx = actx || new AudioContext({ latencyHint: 'interactive' });
     const buf = await actx.decodeAudioData(await file.arrayBuffer()), dur = buf.duration;
@@ -1653,7 +1655,7 @@ function drawWave() {
 }
 function reelInfo() {
   const n = R.segs.length, el = $('#reelInfo'); if (!el) return;
-  el.textContent = `${n} cortes en ${R.len.toFixed(1).replace('.', ',')} s` + (R.buf || n < 2 ? '' : ` (uno cada ${(R.len / n).toFixed(2).replace('.', ',')} s de media)`) + (media.length ? n > media.length ? ` · ${media.length} diseños, cada uno sale unas ${Math.round(n / media.length)} veces. Con más diseños se repiten menos.` : ` · se usan ${n} de tus ${media.length} diseños.` : ' · ahora sube tus diseños.');
+  el.textContent = REEL.song && !R.buf ? 'Sube una canción y los cortes se colocan solos en cada golpe.' : `${n} cortes en ${R.len.toFixed(1).replace('.', ',')} s` + (R.buf || n < 2 ? '' : ` (uno cada ${(R.len / n).toFixed(2).replace('.', ',')} s de media)`) + (media.length ? n > media.length ? ` · ${media.length} diseños, cada uno sale unas ${Math.round(n / media.length)} veces. Con más diseños se repiten menos.` : ` · se usan ${n} de tus ${media.length} diseños.` : ' · ahora sube tus diseños.');
 }
 {
   const at = e => { const r = wave.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, time: clamp((e.clientX - r.left) / r.width, 0, 1) * R.len, w: r.width }; };
@@ -1666,14 +1668,14 @@ function reelInfo() {
   let drag = null;
   wave.onpointerdown = e => { const p = at(e);
     if (p.y > WH) { const k = segAt(p.time); if (media.length > 1) { const m = segMedia(k); R.over[R.segs[k].key] = media[(media.indexOf(m) + 1) % media.length].id; drawWave(); } setPlay(false); t = R.segs[k].t + .001; return; }
-    const k = markerAt(p); if (k) { drag = { raw: R.segs[k].raw, key: R.segs[k].key, x: p.x, moved: false }; wave.setPointerCapture(e.pointerId); } else seek(p.time); };
+    const k = R.buf || !REEL.song ? markerAt(p) : 0; if (k) { drag = { raw: R.segs[k].raw, key: R.segs[k].key, x: p.x, moved: false }; wave.setPointerCapture(e.pointerId); } else seek(p.time); };
   wave.onpointermove = e => { const p = at(e);
     if (drag) { if (!drag.moved && Math.abs(p.x - drag.x) < 3) return; drag.moved = true; if (R.buf) { const to = p.time + R.start - REEL.off; move(drag.raw, to); drag.raw = to; } else { const c = R.free.find(c => c.id === drag.key); if (c) { c.f = clamp(p.time / R.len, .01, .99); c.man = true; } } reelBuild(); }
-    else wave.style.cursor = p.y <= WH && markerAt(p) ? 'ew-resize' : 'pointer'; };
+    else wave.style.cursor = p.y <= WH && (R.buf || !REEL.song) && markerAt(p) ? 'ew-resize' : 'pointer'; };
   wave.onpointerup = wave.onpointercancel = () => drag = null;
-  wave.ondblclick = e => { const p = at(e); if (p.y > WH) return; const k = markerAt(p); if (k) dropSeg(R.segs[k]); else addAt(p.time); edited(); };
+  wave.ondblclick = e => { const p = at(e); if (p.y > WH || REEL.song && !R.buf) return; const k = markerAt(p); if (k) dropSeg(R.segs[k]); else addAt(p.time); edited(); };
   // tecla M: marcar un corte mientras suena; se ajusta solo al golpe más cercano
-  addEventListener('keydown', e => { if (S.mode !== 'reel' || e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || exporting) return; if (!R.buf) { addAt(t); return edited(); }
+  addEventListener('keydown', e => { if (S.mode !== 'reel' || e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || exporting || REEL.song && !R.buf) return; if (!R.buf) { addAt(t); return edited(); }
     const raw = t + R.start - REEL.off, hit = R.hits.filter(h => h.s > .15 && h.t <= raw + .03 && h.t > raw - .16).sort((a, b) => b.s - a.s)[0], to = hit ? hit.t : raw;
     R.del = R.del.filter(d => Math.abs(d - to) > .012); if (!R.add.some(a => Math.abs(a - to) < .012)) R.add.push(to); reelBuild(); });
   new ResizeObserver(drawWave).observe(wave);
@@ -1681,22 +1683,27 @@ function reelInfo() {
 
 /* --- paneles --- */
 const RM = $('#reelMusic'), RC = $('#reelCuts'), RO = $('#reelOpts'), RX = $('#reelExp');
-$('#musicOff').onclick = () => {   // sin canción, pero con los mismos cortes que había
-  const over = {}; R.free = R.segs.slice(1).map((s, i) => { const id = 'c' + (i + 1); if (R.over[s.key]) over[id] = R.over[s.key]; return { id, f: s.t / R.len }; }); if (R.over[-1000]) over[-1000] = R.over[-1000];
-  audioStop(); Object.assign(R, { buf: null, name: '', hits: [], peaks: null, start: 0, want: R.len, add: [], del: [], over }); lenCtl.querySelector('input').max = 60; $('#musicDrop').classList.remove('hidden'); $('#musicRow').classList.add('hidden'); t = 0; reelBuild(); syncs.forEach(s => s()); };
+// con música y sin música son dos montajes aparte: cada uno guarda su duración, sus cortes y sus diseños elegidos
+const TAKE = ['buf', 'name', 'hits', 'peaks', 'start', 'want', 'len', 'add', 'del', 'over'], takes = {};
+function songMode(on) {
+  if (REEL.song === on) return; audioStop(); takes[REEL.song] = Object.fromEntries(TAKE.map(k => [k, R[k]]));
+  REEL.song = on; Object.assign(R, takes[on] || { buf: null, name: '', hits: [], peaks: null, start: 0, want: 6, len: 6, add: [], del: [], over: {} });
+  lenCtl.querySelector('input').max = R.buf ? Math.min(90, Math.floor(R.buf.duration * 100) / 100) : 60; t = 0; reelBuild(); syncs.forEach(s => s()); reelAudio();
+}
 $('#musicDrop').onclick = $('#musicChange').onclick = () => $('#musicFile').click();
 $('#musicFile').onchange = e => { loadMusic(e.target.files[0]); e.target.value = ''; };
 $('#musicDrop').addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); dragDepth = 0; $('#dropAll').classList.remove('on'); loadMusic(e.dataTransfer.files[0]); });
 const secs = v => (+v).toFixed(1).replace('.', ',') + ' s', recut = () => reelBuild(), rewind = () => { t = 0; reelBuild(); reelAudio(); };
+{ const el = chips(RM, { label: '', options: [[true, 'Con música'], [false, 'Sin música']], get: () => REEL.song, set: songMode }); RM.querySelector('.ttl').after(el); }
 const startCtl = slider(RM, { label: 'Empieza en', min: 0, max: 60, step: .05, get: () => R.start, set: v => { R.start = v; if (R.buf) R.want = R.len = Math.min(R.want ?? R.len, R.buf.duration - v); lenCtl.querySelector('input').value = R.len; rewind(); }, fmt: secs });
 const lenCtl = slider(RM, { label: 'Duración', min: 1, max: 60, step: .01, get: () => R.want ?? R.len, set: v => { R.want = R.len = R.buf ? Math.min(v, R.buf.duration - R.start) : v; rewind(); }, fmt: secs });
-const nCtl = slider(RC, { label: 'Número de cortes', min: 1, max: 80, step: 1, get: () => R.buf ? REEL.n : R.segs.length, set: v => { REEL.n = v; R.free = null; R.over = {}; recut(); } });
+const nCtl = slider(RC, { label: 'Número de cortes', min: 1, max: 80, step: 1, get: () => REEL.song ? REEL.n : R.segs.length, set: v => { REEL.n = v; R.free = null; R.over = {}; recut(); } });
 const songCtls = [slider(RC, { label: 'Cantidad de cortes', min: 0, max: 1, step: .01, get: () => REEL.sens, set: v => { REEL.sens = v; recut(); }, fmt: pct }),
   slider(RC, { label: 'Tiempo mínimo', min: .06, max: 1, step: .01, get: () => REEL.gap, set: v => { REEL.gap = v; recut(); }, fmt: v => v.toFixed(2).replace('.', ',') + ' s' }),
   slider(RC, { label: 'Ajuste fino', min: -.15, max: .15, step: .005, get: () => REEL.off, set: v => { REEL.off = v; recut(); }, fmt: v => (v > 0 ? '+' : '') + Math.round(v * 1000) + ' ms' })];
-syncs.push(() => { const on = !!R.buf; nCtl.classList.toggle('xhide', on); [...songCtls, startCtl].forEach(el => el.classList.toggle('xhide', !on)); });
+syncs.push(() => { const on = REEL.song; nCtl.classList.toggle('xhide', on); [...songCtls, startCtl].forEach(el => el.classList.toggle('xhide', !on)); $('#musicDrop').classList.toggle('hidden', !on || !!R.buf); $('#musicRow').classList.toggle('hidden', !on || !R.buf); });
 { const n = document.createElement('div'); n.className = 'note'; n.id = 'reelInfo'; RC.append(n);
-  const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Volver a los cortes automáticos'; b.onclick = () => { R.add = []; R.del = []; R.over = {}; R.free = null; reelBuild(); syncs.forEach(s => s()); }; RC.append(b); syncs.push(() => b.textContent = R.buf ? 'Volver a los cortes automáticos' : 'Repartir los cortes por igual'); }
+  const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Volver a los cortes automáticos'; b.onclick = () => { R.add = []; R.del = []; R.over = {}; R.free = null; reelBuild(); syncs.forEach(s => s()); }; RC.append(b); syncs.push(() => b.textContent = REEL.song ? 'Volver a los cortes automáticos' : 'Repartir los cortes por igual'); }
 chips(RO, { label: 'Orden', options: { order: 'En orden', shuffle: 'Aleatorio' }, get: () => REEL.order, set: v => { REEL.order = v; if (v === 'shuffle') REEL.seed++; drawWave(); } });
 const fitCtl = chips(RO, { label: 'Encaje', options: { cover: 'Llenar pantalla', contain: 'Diseño entero' }, get: () => REEL.fit, set: v => { REEL.fit = v; fit(); } });
 chips(RO, { label: 'Efecto en cada golpe', options: { cut: 'Corte seco', ...Object.fromEntries(Object.entries(FX).map(([id, f]) => [id, f.name])), mix: '✦ Mezcla' }, get: () => REEL.fx, set: v => { if (v === 'mix' && REEL.fx === 'mix') REEL.seed++; REEL.fx = v; fxSync(); } });
@@ -1753,9 +1760,9 @@ const setQ = v => { S.q = v; REEL.qs[REEL.dest] = v; fit(); };
   const sync = () => { const x = REEL.dest === 'x', gif = isGif();
     tabs.querySelectorAll('button').forEach(q => q.classList.toggle('on', q.dataset.d === REEL.dest)); l.lastChild.textContent = 'Verde = lo mejor para ' + (x ? 'X' : 'Instagram');
     [[fmt, x], [qi, !x], [qx, x && !gif], [fp, !gif], [au, !gif]].forEach(([el, on]) => el.classList.toggle('xhide', !on));
-    b.textContent = gif ? 'Exportar GIF para X' : `Exportar para ${x ? 'X' : 'Instagram'}${REEL.mute ? ' sin sonido' : ''}`;
+    b.textContent = gif ? 'Exportar GIF para X' : `Exportar para ${x ? 'X' : 'Instagram'}${silent() ? ' sin sonido' : ''}`;
     n.textContent = gif ? 'X admite GIF de hasta 15 MB: la app busca el mayor tamaño que quepa. Con «Corte seco» y pocos segundos sale mucho más grande y nítido que con efectos. Un GIF nunca lleva sonido.'
-      : REEL.mute ? 'El vídeo sale sin pista de audio, con los cortes en su sitio. Si añades la misma canción en la red social, haz que empiece en el mismo punto para que cuadre.'
+      : silent() ? 'El vídeo sale sin pista de audio, con los cortes en su sitio. Si añades la misma canción en la red social, haz que empiece en el mismo punto para que cuadre.'
       : 'Calidad constante: cada diseño sale nítido desde el primer fotograma del corte. MP4 (H.264) con la música incluida, listo para subir.'; };
   syncs.push(sync); sync(); }
 
@@ -2058,7 +2065,7 @@ async function gifMeasure(times, k, alive, all) {   // peso a escala k: con una 
   rd.width = sc.width = 0; const sum = (await Promise.all(jobs)).reduce((a, b) => a + b, 0); return 800 + times.length * 786 + sum * (h / (bh * B)) * groups.length / pick.length;
 }
 async function gifEstimate(key) {
-  const my = ++GIFP.token, alive = () => my === GIFP.token && !exporting && S.mode === 'reel'; GIFP.key = key; GIFP.plan = null; gifShow();
+  const my = ++GIFP.token, alive = () => my === GIFP.token && !exporting && !asrc && S.mode === 'reel'; GIFP.key = key; GIFP.plan = null; gifShow();
   try {
     let [step, times] = gifSteps(); if (times.length > GIF_FRAMES) { GIFP.plan = { bad: times.length }; return gifShow(); }
     const [fw, fh] = FRAMES[S.frame], k0 = gifStart(times), delta = animNow() !== RANIM.full; let k = k0, size = 0, top = k0, grown = false;
@@ -2082,13 +2089,13 @@ async function gifEstimate(key) {
 const mbTxt = v => (v / 1e6).toFixed(1).replace('.', ',') + ' MB';
 function gifShow() {
   const el = $('#gifInfo'); if (!el) return; el.classList.toggle('xhide', !isGif()); const p = GIFP.plan, set = (a, b) => { el.querySelector('b').textContent = a; el.querySelector('span').textContent = b; };
-  if (!media.length) return set('—', 'Sube tus diseños y aquí verás cuánto pesará.'); if (!p) return set('Calculando…', 'Peso aproximado del GIF, antes de descargarlo.');
+  if (!media.length) return set('—', 'Sube tus diseños y aquí verás cuánto pesará.'); if (!p && asrc) return set('En pausa', 'Pulsa pausa y se calcula. Mientras suena la música no, para que los cortes vayan clavados.'); if (!p) return set('Calculando…', 'Peso aproximado del GIF, antes de descargarlo.');
   if (p.bad) return set('Demasiados fotogramas', `Salen ${p.bad} y X admite ${GIF_FRAMES}. Acorta la duración o pon menos cortes.`); if (p.fail) return set('—', 'No se ha podido calcular. Puedes exportarlo igualmente.');
   set((p.real || p.exact ? '' : '≈ ') + mbTxt(p.size), `${p.w} × ${p.h} px · ${p.real || p.exact ? 'X admite hasta 15 MB' : 'X admite hasta 15 MB · cifra aproximada'}` + (Math.min(p.w, p.h) < 600 ? '. Sale pequeño para caber: con menos cortes, menos segundos o «Directo» saldrá más grande.' : ''));
 }
 function gifWatch(now) {   // recalcula cuando dejas de tocar los ajustes
   if (!isGif() || exporting || !media.length || now - (GIFP.tick || 0) < 250) return; GIFP.tick = now; const key = gifKey();
-  if (key !== GIFP.seen) { GIFP.seen = key; GIFP.since = now; if (key !== GIFP.key) { GIFP.token++; GIFP.key = ''; GIFP.plan = null; gifShow(); } } else if (key !== GIFP.key && now - GIFP.since > 600) gifEstimate(key);
+  if (key !== GIFP.seen) { GIFP.seen = key; GIFP.since = now; if (key !== GIFP.key) { GIFP.token++; GIFP.key = ''; GIFP.plan = null; gifShow(); } } else if (asrc) { if (key !== GIFP.key) gifShow(); } else if (key !== GIFP.key && now - GIFP.since > 600) gifEstimate(key);
 }
 async function exportGif() {
   const plan = GIFP.plan && GIFP.plan.k && GIFP.key === gifKey() ? GIFP.plan : null; GIFP.token++;
@@ -2132,15 +2139,15 @@ async function exportReel() {
   if (exporting) return;
   if (!media.length) return alert('Sube primero tus diseños.');
   if (isGif()) return exportGif();
-  if (!R.buf && !REEL.mute) return alert('No has puesto canción. Súbela, o elige «Sin sonido» para exportar el vídeo sin ella.');
-  if (!window.VideoEncoder || !(window.AudioEncoder || REEL.mute)) return alert('Para exportar el Reel usa Chrome o Edge actualizados (abre la web o la app instalada, no el archivo suelto).');
+  if (!R.buf && !silent()) return alert('No has puesto canción. Súbela, o elige «Sin sonido» para exportar el vídeo sin ella.');
+  if (!window.VideoEncoder || !(window.AudioEncoder || silent())) return alert('Para exportar el Reel usa Chrome o Edge actualizados (abre la web o la app instalada, no el archivo suelto).');
   exporting = true; cancelExport = false; audioStop(); setFull(true);
   const w = out.width, h = out.height, fps = REEL.fps, n = Math.max(1, Math.round(R.len * fps)), bar = $('#ovlBar'), title = $('#ovlTitle');
   $('#ovl').classList.add('on'); title.textContent = 'Preparando los diseños…'; bar.style.width = '0';
   const vids = media.filter(m => m.kind === 'video'); vids.forEach(m => m.el.pause());
   try {
     await Promise.all(media.map(m => reelBitmap(m, w, h)));
-    let audio = null; if (!REEL.mute) { title.textContent = 'Codificando la música…'; audio = await encodeAudio(R.buf, R.start, n / fps); }
+    let audio = null; if (!silent()) { title.textContent = 'Codificando la música…'; audio = await encodeAudio(R.buf, R.start, n / fps); }
     const pick = await pickAvc(w, h, fps, 80e6); if (!pick) throw new Error('este equipo no puede codificar H.264 a este tamaño');
     // cada fotograma muestra el tramo que corresponde a su centro; un corte = un fotograma clave (el diseño entra ya a plena calidad)
     const segOf = i => segAt((i + .5) / fps); let lastKey = 0;
@@ -2152,7 +2159,7 @@ async function exportReel() {
       console.warn('Reel: se prueba otro codificador', cfg.bitrateMode, cfg.hardwareAcceleration, res.err);
     }
     if (!cancelExport) { if (res.err || res.samples.length !== n || !res.avcC) throw res.err || new Error('faltan fotogramas');
-      download(mp4Mux({ w, h, fps, samples: res.samples, avcC: res.avcC, cs: res.cs, audio }), `reel-${REEL.dest === 'x' ? 'x' : 'instagram'}-${S.frame.replace(':', 'x')}-${w}x${h}-${Math.round(R.len)}s${REEL.mute ? '-sin-sonido' : ''}.mp4`); }
+      download(mp4Mux({ w, h, fps, samples: res.samples, avcC: res.avcC, cs: res.cs, audio }), `reel-${REEL.dest === 'x' ? 'x' : 'instagram'}-${S.frame.replace(':', 'x')}-${w}x${h}-${Math.round(R.len)}s${silent() ? '-sin-sonido' : ''}.mp4`); }
   } catch (e) { console.error(e); alert('No se pudo exportar el Reel: ' + (e.message || e)); }
   vids.forEach(m => m.el.play().catch(() => {}));
   $('#ovl').classList.remove('on'); exporting = false; setFull(false); t = 0; reelAudio();

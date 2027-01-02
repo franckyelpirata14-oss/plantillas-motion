@@ -22,7 +22,7 @@ Arrastra tus diseños, elige una plantilla, ajusta y exporta. Todo funciona en e
 **Modo Reel IG / GIF X** (exporta MP4 con música para Instagram y GIF para X)
 
 - Sube una canción y tus diseños: detecta los golpes y cambia de diseño en cada uno. Cortes editables en la línea de tiempo.
-- La canción es opcional: sin ella eliges el número de cortes y los añades, quitas o mueves a mano.
+- «Con música»: cortes automáticos en los golpes. «Sin música»: eliges el número de cortes y los añades, quitas o mueves a mano. Son dos montajes aparte.
 - En GIF se ve cuánto pesará antes de descargarlo.
 - 20 opciones de animación 2D: pantalla completa (Directo, Barrido, Persiana, Apertura, Mosaico, Detalle, Zoom lento, Mezcla), tarjetas (Pila, Tira, Carrusel, Abanico, Marcos, Collage) y rejillas (Mitades, Franjas, Rejilla, Selección, Columnas, Acordeón). Se combinan con los efectos de golpe.
 - **Bucle: termina como empieza:** el último diseño enlaza con el primero con la misma animación y el vídeo acaba en un golpe. Activado por defecto para X.
